@@ -146,16 +146,32 @@ input { font-family: inherit; }
 .processing[hidden] { display: none; }
 .processing-track { height: 6px; background: var(--bg-2); border-radius: 3px; overflow: hidden; }
 .processing-fill { display: block; height: 100%; width: 0; background: var(--accent); border-radius: 3px; transition: width 0.5s ease; }
-.processing-steps { display: flex; justify-content: space-between; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
-.ps { display: flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
-.ps i { width: 16px; height: 16px; border-radius: 50%; border: 2px solid var(--line); position: relative; flex: none; }
+.processing-steps { display: flex; justify-content: space-between; gap: 10px; margin-top: 12px; flex-wrap: wrap; }
+.ps { display: flex; align-items: center; gap: 8px; font-size: 12.5px; font-weight: 600; color: var(--muted); transition: color 0.2s; }
+/* Fixed-size circle; display:grid centers any content both axes. Identical
+   size in every state so the row never shifts as a step completes. */
+.ps i {
+  position: relative; width: 18px; height: 18px; flex: none;
+  display: grid; place-items: center;
+  border-radius: 50%; border: 2px solid var(--line);
+  background: var(--surface);
+  transition: background 0.2s, border-color 0.2s;
+}
 .ps.active { color: var(--ink); }
 .ps.active i { border-color: var(--accent); }
-.ps.active i::after { content: ""; position: absolute; inset: 3px; border-radius: 50%; background: var(--accent); animation: pulse 1s ease-in-out infinite; }
+.ps.active i::after {
+  content: ""; width: 7px; height: 7px; border-radius: 50%;
+  background: var(--accent); animation: pulse 1s ease-in-out infinite;
+}
 .ps.done { color: var(--accent-deep); }
 .ps.done i { background: var(--accent); border-color: var(--accent); }
-.ps.done i::after { content: ""; position: absolute; left: 4px; top: 1px; width: 5px; height: 9px; border: solid #fdf9f2; border-width: 0 2px 2px 0; transform: rotate(45deg); }
-@keyframes pulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.45); opacity: 0.5; } }
+.ps.done i::after {
+  content: ""; box-sizing: border-box;
+  width: 6px; height: 10px;
+  border: solid #fdf9f2; border-width: 0 2px 2px 0;
+  transform: rotate(45deg);
+}
+@keyframes pulse { 0%, 100% { transform: scale(1); opacity: 1; } 50% { transform: scale(1.4); opacity: 0.5; } }
 .processing-note { margin-top: 10px; font-size: 12px; color: var(--muted); }
 
 /* Spinner (legacy fallback on the button) */
@@ -179,11 +195,6 @@ input { font-family: inherit; }
   width: 100%; aspect-ratio: 9 / 14; background: var(--bg-2);
   border: 1px solid var(--line); object-fit: cover; display: block; outline: none;
 }
-.preview-fallback {
-  aspect-ratio: 9 / 14; background: var(--bg-2); border: 1px dashed var(--line);
-  display: grid; place-items: center; text-align: center; color: var(--muted);
-  font-size: 13px; padding: 12px;
-}
 .result-info { display: flex; flex-direction: column; justify-content: center; gap: 8px; min-width: 0; }
 .result-filetype {
   align-self: flex-start; font-size: 11px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase;
@@ -197,22 +208,32 @@ input { font-family: inherit; }
 .btn-ghost { background: var(--surface); border-color: var(--line); color: var(--ink); padding: 0 18px; }
 .btn-ghost:hover { border-color: var(--accent); color: var(--accent-deep); }
 
-.quality-selects { display: flex; flex-wrap: wrap; gap: 12px; margin: 16px 0 6px; }
-.quality-select { display: flex; flex-direction: column; gap: 6px; font-size: 12px; font-weight: 600; color: var(--muted); }
-.quality-select > span { text-transform: uppercase; font-size: 10.5px; letter-spacing: 0.1em; }
-.quality-select select {
-  font: inherit; font-size: 13.5px; font-weight: 600; color: var(--ink);
-  min-width: 170px; padding: 9px 34px 9px 12px;
-  background-color: var(--surface); border: 1px solid var(--line); border-radius: 0;
-  appearance: none; -webkit-appearance: none; -moz-appearance: none;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='14' height='14' viewBox='0 0 24 24' fill='none' stroke='%23d94f2b' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
-  background-repeat: no-repeat; background-position: right 12px center;
-  transition: border-color 0.15s;
+/* Side-by-side Video | Audio quality panels (stacked on mobile). */
+.quality-panels { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 16px 0 8px; }
+.quality-panels[hidden] { display: none !important; }
+.qp { border: 1px solid var(--line); background: var(--surface); padding: 12px; margin: 0; }
+.qp legend {
+  font-size: 10.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase;
+  color: var(--muted); padding: 0 6px;
 }
-.quality-select select:hover { border-color: var(--accent); }
-.quality-select select:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
-.quality-select option { background: var(--surface); color: var(--ink); }
-.quality-select[hidden] { display: none !important; }
+.qp-list { display: flex; flex-direction: column; gap: 6px; margin-top: 9px; }
+.qp-opt {
+  display: flex; align-items: center; gap: 9px;
+  padding: 8px 10px; border: 1px solid var(--line); background: var(--bg);
+  cursor: pointer; transition: border-color 0.15s, background 0.15s;
+}
+.qp-opt:hover { border-color: var(--accent); }
+.qp-opt input { margin: 0; accent-color: var(--accent); flex: none; }
+.qp-label { font-size: 13.5px; font-weight: 600; color: var(--ink); }
+.qp-badge {
+  margin-left: auto; font-size: 11px; color: var(--muted);
+  border: 1px solid var(--line); padding: 1px 6px; background: var(--surface);
+}
+.qp-opt:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
+.qp-opt:focus-within { box-shadow: 0 0 0 3px var(--accent-soft); }
+@media (max-width: 600px) {
+  .quality-panels { grid-template-columns: 1fr; }
+}
 
 /* ---------- Sections ---------- */
 .section { max-width: 1020px; margin: 0 auto; padding: clamp(44px, 6vw, 72px) 20px; }

@@ -84,30 +84,28 @@
       <div class="card result">
         <div class="result-media">
           <video id="preview" class="preview" controls muted playsinline preload="metadata"></video>
-          <div class="preview-fallback" id="preview-fallback" hidden>Preview unavailable for this format.</div>
         </div>
         <div class="result-info">
           <span class="result-filetype">MP4 · Video</span>
           <h3 class="result-title" id="result-title">Instagram media</h3>
           <div class="result-meta" id="result-meta"></div>
-          <div class="quality-selects" id="quality-selects" hidden>
-            <label class="quality-select">
-              <span>Video quality</span>
-              <select id="video-quality"></select>
-            </label>
-            <label class="quality-select">
-              <span>MP3 bitrate</span>
-              <select id="audio-quality"></select>
-            </label>
+          <div class="quality-panels" id="quality-selects" hidden>
+            <fieldset class="qp">
+              <legend>Video</legend>
+              <div class="qp-list" id="video-quality" role="radiogroup"></div>
+            </fieldset>
+            <fieldset class="qp">
+              <legend>Audio</legend>
+              <div class="qp-list" id="audio-quality" role="radiogroup"></div>
+            </fieldset>
           </div>
           <div class="result-actions">
             <a class="btn btn-primary" id="dl-link" href="#" download>
               <span class="btn-label">Save video</span>
             </a>
             <a class="btn btn-ghost" id="dl-audio" href="#" hidden>
-              <span class="btn-label">🎵 MP3</span>
+              <span class="btn-label">MP3</span>
             </a>
-            <button type="button" class="btn btn-ghost" id="copy-link">Copy link</button>
             <button type="button" class="btn btn-ghost" id="clear-result">New search</button>
           </div>
         </div>

@@ -16,7 +16,6 @@
   var qualityWrap = document.getElementById("quality-selects");
   var videoQuality = document.getElementById("video-quality");
   var audioQuality = document.getElementById("audio-quality");
-  var copyBtn = document.getElementById("copy-link");
   var clearBtn = document.getElementById("clear-result");
   var sampleBtn = document.getElementById("sample-link");
   var toast = document.getElementById("toast");
@@ -30,7 +29,6 @@
   var procFill = document.getElementById("procFill");
   var procSteps = Array.prototype.slice.call(document.querySelectorAll("#processing .ps"));
   var procStatus = document.getElementById("procStatus");
-  var previewFallback = document.getElementById("preview-fallback");
 
   var PROC_STATUSES = [
     "Checking the link…",
@@ -202,16 +200,11 @@
     return n.toFixed(i === 0 ? 0 : 1) + " " + units[i];
   }
 
-  function showPreviewFallback() {
-    if (previewFallback) previewFallback.hidden = false;
-    if (preview) preview.hidden = true;
-  }
-
   function resetPreview() {
-    if (previewFallback) previewFallback.hidden = true;
+    // There is deliberately no "unavailable" fallback message: when a format
+    // can't preview inline we simply render the empty player (no text/box).
     if (preview) {
       preview.hidden = false;
-      preview.onerror = showPreviewFallback;
       preview.removeAttribute("src");
       preview.load();
     }
@@ -248,70 +241,106 @@
     resultSection.scrollIntoView({ behavior: "smooth", block: "nearest" });
   }
 
+  /** Build a radio list of options into a panel container. */
+  function buildOptionList(container, items, groupName) {
+    container.innerHTML = "";
+    items.forEach(function (it, i) {
+      var lab = document.createElement("label");
+      lab.className = "qp-opt";
+      var inp = document.createElement("input");
+      inp.type = "radio";
+      inp.name = groupName;
+      inp.value = String(i);
+      if (it.preselect) inp.checked = true;
+      var span = document.createElement("span");
+      span.className = "qp-label";
+      span.textContent = it.title;
+      lab.appendChild(inp);
+      lab.appendChild(span);
+      if (it.badge) {
+        var b = document.createElement("small");
+        b.className = "qp-badge";
+        b.textContent = it.badge;
+        lab.appendChild(b);
+      }
+      container.appendChild(lab);
+    });
+  }
+
+  /**
+   * Audio options: dedupe by bitrate (one entry per rate, preferring the more
+   * compatible m4a container), sorted highest → lowest.
+   */
+  function dedupeAudio(list) {
+    var byAbr = {};
+    list.forEach(function (a) {
+      if (a.abr == null) return;
+      var cur = byAbr[a.abr];
+      if (!cur || (a.ext === "m4a" && cur.ext !== "m4a")) byAbr[a.abr] = a;
+    });
+    return Object.keys(byAbr)
+      .map(function (k) { return byAbr[k]; })
+      .sort(function (x, y) { return (y.abr || 0) - (x.abr || 0); });
+  }
+
   function setupQualitySelects(data) {
     var videos = data.formats && data.formats.video ? data.formats.video : [];
     var audios = data.formats && data.formats.audio ? data.formats.audio : [];
     var isYt = (data.platform || "").toLowerCase() === "youtube";
 
-    window.__ckVideos = videos;
-    window.__ckAudios = audios;
+    // Video options: server already returns highest → lowest. Best is pre-selected.
+    var videoOpts = videos.map(function (v, i) {
+      return {
+        title: v.label,
+        badge: v.hasAudio ? null : "video only", // subtle; merge is automatic
+        id: v.id,
+        url: v.url,
+        hasAudio: v.hasAudio,
+        preselect: i === 0,
+      };
+    });
+    window.__ckVideos = videoOpts;
+
+    // Audio options: deduplicated, highest first, best pre-selected.
+    var audioOpts = dedupeAudio(audios).map(function (a, i) {
+      return {
+        title: a.label,
+        badge: a.ext,
+        id: a.id,
+        url: a.url,
+        abr: a.abr,
+        preselect: i === 0,
+      };
+    });
+    window.__ckAudios = audioOpts;
     window.__ckPlatform = data.platform;
     window.__ckWatch = data.watch || "";
 
-    // Video quality — only show when there's a real choice.
-    var videoLabel = videoQuality.closest(".quality-select");
-    if (videos.length > 1) {
-      videoQuality.innerHTML = "";
-      videos.forEach(function (v, i) {
-        var opt = document.createElement("option");
-        opt.value = String(i);
-        opt.textContent = v.label + (v.hasAudio ? "" : " (needs audio merge)");
-        videoQuality.appendChild(opt);
-        if (v.id === data.formats.defVideoId) videoQuality.selectedIndex = i;
-      });
-      if (videoLabel) videoLabel.hidden = false;
-    } else {
-      videoQuality.innerHTML = "";
-      if (videoLabel) videoLabel.hidden = true;
-    }
+    buildOptionList(videoQuality, videoOpts, "ck-vq");
+    buildOptionList(audioQuality, audioOpts, "ck-aq");
 
-    // MP3 bitrate — only meaningful for YouTube (separate audio tracks).
-    // Instagram/Facebook videos already carry audio inside the MP4.
-    var audioLabel = audioQuality.closest(".quality-select");
-    if (isYt && audios.length) {
-      audioQuality.innerHTML = "";
-      audios.forEach(function (a, i) {
-        var opt = document.createElement("option");
-        opt.value = String(i);
-        opt.textContent = a.label + (a.ext ? " (" + a.ext + ")" : "");
-        audioQuality.appendChild(opt);
-        if (a.id === data.formats.defAudioId) audioQuality.selectedIndex = i;
-      });
-      if (audioLabel) audioLabel.hidden = false;
-    } else {
-      audioQuality.innerHTML = "";
-      if (audioLabel) audioLabel.hidden = true;
-    }
+    // Panels are for YouTube (separate video/audio tracks). Show if there's a choice.
+    var showPanels = isYt && (videoOpts.length > 1 || audioOpts.length > 0);
+    qualityWrap.hidden = !showPanels;
 
-    // Hide the whole row when there's nothing to choose.
-    qualityWrap.hidden = videos.length <= 1 && !(isYt && audios.length);
-
-    // Use onchange (not addEventListener) so repeated resolves never stack handlers.
+    // One change listener per panel (reassigned each resolve → never stacks).
     videoQuality.onchange = applyQualitySelections;
     audioQuality.onchange = applyQualitySelections;
     applyQualitySelections();
   }
 
+  function checkedIndex(container) {
+    var checked = container.querySelectorAll("input:checked");
+    return checked.length ? (parseInt(checked[0].value, 10) || 0) : 0;
+  }
+
   function selectedVideo() {
-    var i = parseInt(videoQuality.value, 10);
-    return (window.__ckVideos || [])[i] || null;
+    return (window.__ckVideos || [])[checkedIndex(videoQuality)] || null;
   }
 
   function selectedAudio() {
-    var i = parseInt(audioQuality.value, 10);
     var list = window.__ckAudios || [];
-    var a = list[i] || list[list.length - 1] || null;
-    return a;
+    return list[checkedIndex(audioQuality)] || null;
   }
 
   function applyQualitySelections() {
@@ -328,6 +357,8 @@
         encodeURIComponent(watch) +
         "&fmt=" +
         encodeURIComponent(v.id);
+      // Audio merge happens automatically in the backend when the video track
+      // has no audio — the user never has to think about it.
       if (!v.hasAudio) {
         var a0 = selectedAudio();
         if (a0) url += "&aud=" + encodeURIComponent(a0.id);
@@ -462,18 +493,6 @@
     }
 
     resolveReel(url);
-  });
-
-  copyBtn.addEventListener("click", function () {
-    if (!currentDownloadUrl) return;
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(currentDownloadUrl).then(
-        function () { showToast("Direct link copied"); },
-        function () { showToast(currentDownloadUrl); }
-      );
-    } else {
-      showToast(currentDownloadUrl);
-    }
   });
 
   clearBtn.addEventListener("click", function () {
