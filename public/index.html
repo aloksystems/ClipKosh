@@ -27,7 +27,6 @@
       <a href="#how">How it works</a>
       <a href="#faq">FAQ</a>
     </nav>
-    <span class="nav-badge">v1.0</span>
   </header>
 
   <main>
@@ -103,14 +102,21 @@
             <a class="btn btn-primary" id="dl-link" href="#" download>
               <span class="btn-label">Save video</span>
             </a>
-            <a class="btn btn-ghost" id="dl-audio" href="#" hidden>
-              <span class="btn-label">MP3</span>
-            </a>
             <button type="button" class="btn btn-ghost" id="clear-result">New search</button>
           </div>
         </div>
       </div>
     </section>
+
+    <!-- Download progress overlay (while the file streams/saves) -->
+    <div class="dl-overlay" id="dl-overlay" hidden>
+      <div class="dl-box" role="status" aria-live="polite">
+        <p class="dl-title">Preparing your download…</p>
+        <div class="dl-track"><span class="dl-fill" id="dl-fill"></span></div>
+        <p class="dl-pct" id="dl-pct">0%</p>
+        <button type="button" class="btn btn-ghost" id="dl-cancel">Cancel</button>
+      </div>
+    </div>
 
     <!-- Features -->
     <section class="section" id="features">

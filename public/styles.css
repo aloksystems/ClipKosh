@@ -77,10 +77,6 @@ input { font-family: inherit; }
 .nav-links { display: flex; gap: 22px; margin-left: auto; color: var(--muted); font-size: 14px; }
 .nav-links a { padding: 4px 0; border-bottom: 1px solid transparent; transition: color 0.15s, border-color 0.15s; }
 .nav-links a:hover { color: var(--ink); border-color: var(--accent); }
-.nav-badge {
-  font-family: var(--font-body); font-size: 11px; font-weight: 600; letter-spacing: 0.04em;
-  padding: 4px 9px; color: var(--accent-deep); border: 1px solid var(--accent);
-}
 
 /* ---------- Hero ---------- */
 .eyebrow {
@@ -288,6 +284,24 @@ input { font-family: inherit; }
 .api-status { font-size: 12px; font-weight: 600; }
 .api-status.ok { color: var(--sage); }
 .api-status.bad { color: var(--accent-deep); }
+
+/* ---------- Download progress overlay ---------- */
+.dl-overlay {
+  position: fixed; inset: 0; z-index: 70;
+  display: grid; place-items: center;
+  background: rgba(34, 29, 23, 0.35);
+}
+.dl-overlay[hidden] { display: none; }
+.dl-box {
+  width: min(340px, 88vw); padding: 22px;
+  background: var(--surface); border: 1px solid var(--line);
+  box-shadow: var(--shadow-card); text-align: center;
+}
+.dl-title { font-family: var(--font-display); font-size: 17px; font-weight: 600; margin-bottom: 14px; }
+.dl-track { height: 8px; background: var(--bg-2); border-radius: 4px; overflow: hidden; }
+.dl-fill { display: block; height: 100%; width: 0; background: var(--accent); transition: width 0.15s linear; }
+.dl-pct { margin: 10px 0 14px; font-size: 13px; color: var(--muted); }
+.dl-box .btn { width: 100%; }
 
 /* ---------- Toast ---------- */
 .toast {

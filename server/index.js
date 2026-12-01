@@ -84,7 +84,10 @@ const YT_CLIENTS = ["", "mweb", "tv_embedded", "android"];
 const YT_IMPERSONATE = process.env.YT_IMPERSONATE || "";
 const YT_RETRY_DELAY_MS = Number(process.env.YT_RETRY_DELAY_MS) || 1000;
 const RESOLVE_CACHE_TTL_MS =
-  Number(process.env.RESOLVE_CACHE_TTL_MS) || 5 * 60 * 1000;
+  Number(process.env.RESOLVE_CACHE_TTL_MS) || 30 * 60 * 1000;
+
+// Short-lived cache for HEAD sizes so repeat lookups don't re-hit the CDN.
+const headLengthCache = new Map();
 const resolveCache = new Map();
 function cacheGet(key) {
   const hit = resolveCache.get(key);
@@ -175,7 +178,11 @@ function hasYtDlp() {
   return ytdlpReadyPromise;
 }
 
-app.use(express.json());
+// Behind a reverse proxy (Render) set TRUST_PROXY=1 so req.ip and the rate
+// limiter see the real client IP rather than the proxy's.
+app.set("trust proxy", process.env.TRUST_PROXY === "1");
+
+app.use(express.json({ limit: "256kb" }));
 app.disable("x-powered-by");
 app.use(express.static(publicDir));
 
@@ -1077,19 +1084,25 @@ function classifyYtError(stderr) {
  */
 let lastResolveClass = null;
 
-/** Best-effort content length via a HEAD request. */
+/** Best-effort content length via a HEAD request (memoized 15 min). */
 async function headLength(url) {
+  const hit = headLengthCache.get(url);
+  if (hit && hit.exp > Date.now()) return hit.v;
+  let len = 0;
   try {
     const r = await fetch(url, {
       method: "HEAD",
       headers: { "User-Agent": USER_AGENT, Referer: refererForUrl(url) },
     });
-    if (!r.ok) return 0;
-    const len = parseInt(r.headers.get("content-length") || "0", 10);
-    return Number.isFinite(len) ? len : 0;
+    if (r.ok) {
+      const n = parseInt(r.headers.get("content-length") || "0", 10);
+      if (Number.isFinite(n)) len = n;
+    }
   } catch (e) {
-    return 0;
+    /* ignore */
   }
+  headLengthCache.set(url, { v: len, exp: Date.now() + 15 * 60 * 1000 });
+  return len;
 }
 
 /* Lazy shared headless browser. */
@@ -1775,6 +1788,16 @@ app.get("/api/download-audio", async (req, res) => {
       [srcTmp, outTmp].map((p) => fsp.rm(p, { force: true }).catch(() => {}))
     );
   }
+});
+
+// 404 + central error handler (sanitized; no stacks/paths leaked).
+app.use((req, res) => {
+  res.status(404).json({ error: "Not found." });
+});
+app.use((err, req, res, next) => {
+  console.error("[clipkosh] unhandled error:", err && err.message);
+  if (res.headersSent) return next(err);
+  res.status(500).json({ error: "Server error." });
 });
 
 resolveFfmpeg().then(() => {

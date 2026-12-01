@@ -12,8 +12,12 @@
   var titleEl = document.getElementById("result-title");
   var metaEl = document.getElementById("result-meta");
   var dlLink = document.getElementById("dl-link");
-  var audioLink = document.getElementById("dl-audio");
   var qualityWrap = document.getElementById("quality-selects");
+  var dlOverlay = document.getElementById("dl-overlay");
+  var dlFill = document.getElementById("dl-fill");
+  var dlPct = document.getElementById("dl-pct");
+  var dlCancel = document.getElementById("dl-cancel");
+  var dlAbort = null;
   var videoQuality = document.getElementById("video-quality");
   var audioQuality = document.getElementById("audio-quality");
   var clearBtn = document.getElementById("clear-result");
@@ -225,15 +229,9 @@
 
     dlLink.href = currentDownloadUrl;
     resetPreview();
+    // Show a thumbnail poster where one is available (YouTube often provides one).
+    preview.poster = data.thumbnail || "";
     preview.src = currentDownloadUrl;
-
-    if (data.audioDownloadUrl) {
-      audioLink.href = data.audioDownloadUrl;
-      audioLink.hidden = false;
-    } else {
-      audioLink.removeAttribute("href");
-      audioLink.hidden = true;
-    }
 
     setupQualitySelects(data);
 
@@ -292,7 +290,7 @@
     var videoOpts = videos.map(function (v, i) {
       return {
         title: v.label,
-        badge: v.hasAudio ? null : "video only", // subtle; merge is automatic
+        badge: null, // merge is automatic — the saved file always has audio
         id: v.id,
         url: v.url,
         hasAudio: v.hasAudio,
@@ -378,35 +376,14 @@
     dlLink.href = url;
     preview.src = url;
     currentDownloadUrl = url;
-
-    var aSel = selectedAudio();
-    if (aSel) {
-      audioLink.href = isYt
-        ? "/api/download-audio-yt?url=" +
-          encodeURIComponent(watch) +
-          "&fmt=" +
-          encodeURIComponent(aSel.id) +
-          "&abr=" +
-          (aSel.abr || 192)
-        : "/api/download-audio?url=" +
-          encodeURIComponent(aSel.url) +
-          "&abr=" +
-          (aSel.abr || 192) +
-          "&ref=" +
-          encodeURIComponent(window.__ckPlatform || "");
-      audioLink.hidden = false;
-    } else {
-      audioLink.removeAttribute("href");
-      audioLink.hidden = true;
-    }
   }
 
   function clearResult() {
     resultSection.hidden = true;
     currentDownloadUrl = "";
     dlLink.removeAttribute("href");
-    audioLink.removeAttribute("href");
-    audioLink.hidden = true;
+    if (dlAbort) { dlAbort.abort(); dlAbort = null; }
+    if (dlOverlay) dlOverlay.hidden = true;
     qualityWrap.hidden = true;
     videoQuality.innerHTML = "";
     audioQuality.innerHTML = "";
@@ -501,6 +478,62 @@
     input.value = ""; // "New Search" must clear the box for a fresh URL
     input.focus();
   });
+
+  // ---- Download with visible progress ----
+  // "Save video" streams the file; we fetch it with a progress overlay so the
+  // user isn't staring at a silent pause, then save it as a local file.
+  function showDl() { if (dlOverlay) dlOverlay.hidden = false; }
+  function hideDl() {
+    if (dlOverlay) dlOverlay.hidden = true;
+    if (dlAbort) { dlAbort.abort(); dlAbort = null; }
+  }
+
+  async function saveWithProgress(url) {
+    dlAbort = new AbortController();
+    if (dlFill) dlFill.style.width = "0%";
+    if (dlPct) dlPct.textContent = "0%";
+    showDl();
+    try {
+      var res = await fetch(url, { signal: dlAbort.signal });
+      if (!res.ok) throw new Error("HTTP " + res.status);
+      var total = parseInt(res.headers.get("content-length") || "0", 10);
+      var reader = res.body.getReader();
+      var chunks = [];
+      var received = 0;
+      for (;;) {
+        var step = await reader.read();
+        if (step.done) break;
+        chunks.push(step.value);
+        received += step.value.length;
+        if (total && dlFill && dlPct) {
+          var pct = Math.min(100, Math.round((received / total) * 100));
+          dlFill.style.width = pct + "%";
+          dlPct.textContent = pct + "%";
+        }
+      }
+      var blob = new Blob(chunks, { type: res.headers.get("content-type") || "video/mp4" });
+      var objUrl = URL.createObjectURL(blob);
+      var a = document.createElement("a");
+      a.href = objUrl;
+      a.download = "clipkosh.mp4";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(function () { URL.revokeObjectURL(objUrl); }, 4000);
+    } catch (e) {
+      // Aborted or failed — leave quietly; no error leak.
+    } finally {
+      hideDl();
+    }
+  }
+
+  dlLink.addEventListener("click", function (e) {
+    e.preventDefault();
+    var url = dlLink.href;
+    if (!url || url === "#") return;
+    saveWithProgress(url);
+  });
+  if (dlCancel) dlCancel.addEventListener("click", hideDl);
 
   sampleBtn.addEventListener("click", function () {
     input.value = SAMPLE_URL;
