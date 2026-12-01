@@ -12,8 +12,10 @@
   var titleEl = document.getElementById("result-title");
   var metaEl = document.getElementById("result-meta");
   var dlLink = document.getElementById("dl-link");
+  var audioLink = document.getElementById("dl-audio");
   var qualityWrap = document.getElementById("quality-selects");
-  var dlOverlay = document.getElementById("dl-overlay");
+  var dlStatus = document.getElementById("dl-status");
+  var dlLabel = document.getElementById("dl-status-label");
   var dlFill = document.getElementById("dl-fill");
   var dlPct = document.getElementById("dl-pct");
   var dlCancel = document.getElementById("dl-cancel");
@@ -376,6 +378,28 @@
     dlLink.href = url;
     preview.src = url;
     currentDownloadUrl = url;
+
+    // Audio panel drives the separate MP3 download (single audio file).
+    var aSel = selectedAudio();
+    if (aSel) {
+      audioLink.href = isYt
+        ? "/api/download-audio-yt?url=" +
+          encodeURIComponent(watch) +
+          "&fmt=" +
+          encodeURIComponent(aSel.id) +
+          "&abr=" +
+          (aSel.abr || 192)
+        : "/api/download-audio?url=" +
+          encodeURIComponent(aSel.url) +
+          "&abr=" +
+          (aSel.abr || 192) +
+          "&ref=" +
+          encodeURIComponent(window.__ckPlatform || "");
+      audioLink.hidden = false;
+    } else {
+      audioLink.removeAttribute("href");
+      audioLink.hidden = true;
+    }
   }
 
   function clearResult() {
@@ -383,7 +407,7 @@
     currentDownloadUrl = "";
     dlLink.removeAttribute("href");
     if (dlAbort) { dlAbort.abort(); dlAbort = null; }
-    if (dlOverlay) dlOverlay.hidden = true;
+    if (dlStatus) dlStatus.hidden = true;
     qualityWrap.hidden = true;
     videoQuality.innerHTML = "";
     audioQuality.innerHTML = "";
@@ -479,20 +503,25 @@
     input.focus();
   });
 
-  // ---- Download with visible progress ----
-  // "Save video" streams the file; we fetch it with a progress overlay so the
-  // user isn't staring at a silent pause, then save it as a local file.
-  function showDl() { if (dlOverlay) dlOverlay.hidden = false; }
+  // ---- Download with visible progress (bottom status bar) ----
+  // "Save video" streams the merged video+audio file; "Save MP3" streams just
+  // the selected audio. Both show a fixed-bottom progress bar with a real
+  // percentage when the server reports a content-length, or an indeterminate
+  // animated bar otherwise.
+  function showDl(label) {
+    if (dlLabel) dlLabel.textContent = label || "Downloading…";
+    if (dlStatus) dlStatus.hidden = false;
+    if (dlPct) dlPct.textContent = "";
+    if (dlFill) { dlFill.style.width = "0%"; dlFill.classList.remove("indet"); }
+  }
   function hideDl() {
-    if (dlOverlay) dlOverlay.hidden = true;
+    if (dlStatus) dlStatus.hidden = true;
     if (dlAbort) { dlAbort.abort(); dlAbort = null; }
   }
 
-  async function saveWithProgress(url) {
+  async function saveWithProgress(url, filename, label) {
     dlAbort = new AbortController();
-    if (dlFill) dlFill.style.width = "0%";
-    if (dlPct) dlPct.textContent = "0%";
-    showDl();
+    showDl(label);
     try {
       var res = await fetch(url, { signal: dlAbort.signal });
       if (!res.ok) throw new Error("HTTP " + res.status);
@@ -500,6 +529,7 @@
       var reader = res.body.getReader();
       var chunks = [];
       var received = 0;
+      if (!total && dlFill) dlFill.classList.add("indet"); // unknown size
       for (;;) {
         var step = await reader.read();
         if (step.done) break;
@@ -515,13 +545,13 @@
       var objUrl = URL.createObjectURL(blob);
       var a = document.createElement("a");
       a.href = objUrl;
-      a.download = "clipkosh.mp4";
+      a.download = filename || "clipkosh.mp4";
       document.body.appendChild(a);
       a.click();
       a.remove();
       setTimeout(function () { URL.revokeObjectURL(objUrl); }, 4000);
     } catch (e) {
-      // Aborted or failed — leave quietly; no error leak.
+      // Aborted or failed — close quietly; no error leak.
     } finally {
       hideDl();
     }
@@ -531,7 +561,13 @@
     e.preventDefault();
     var url = dlLink.href;
     if (!url || url === "#") return;
-    saveWithProgress(url);
+    saveWithProgress(url, "clipkosh.mp4", "Downloading video…");
+  });
+  if (audioLink) audioLink.addEventListener("click", function (e) {
+    e.preventDefault();
+    var url = audioLink.href;
+    if (!url || url === "#") return;
+    saveWithProgress(url, "clipkosh.mp3", "Downloading MP3…");
   });
   if (dlCancel) dlCancel.addEventListener("click", hideDl);
 

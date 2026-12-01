@@ -102,20 +102,21 @@
             <a class="btn btn-primary" id="dl-link" href="#" download>
               <span class="btn-label">Save video</span>
             </a>
+            <a class="btn btn-ghost" id="dl-audio" href="#" hidden>
+              <span class="btn-label">Save MP3</span>
+            </a>
             <button type="button" class="btn btn-ghost" id="clear-result">New search</button>
           </div>
         </div>
       </div>
     </section>
 
-    <!-- Download progress overlay (while the file streams/saves) -->
-    <div class="dl-overlay" id="dl-overlay" hidden>
-      <div class="dl-box" role="status" aria-live="polite">
-        <p class="dl-title">Preparing your download…</p>
-        <div class="dl-track"><span class="dl-fill" id="dl-fill"></span></div>
-        <p class="dl-pct" id="dl-pct">0%</p>
-        <button type="button" class="btn btn-ghost" id="dl-cancel">Cancel</button>
-      </div>
+    <!-- Download status bar (fixed bottom; visible while a file downloads) -->
+    <div class="dl-status" id="dl-status" hidden role="status" aria-live="polite">
+      <span class="dl-status-label" id="dl-status-label">Downloading…</span>
+      <span class="dl-track"><span class="dl-fill" id="dl-fill"></span></span>
+      <span class="dl-pct" id="dl-pct"></span>
+      <button type="button" class="dl-cancel" id="dl-cancel" aria-label="Cancel download">Cancel</button>
     </div>
 
     <!-- Features -->
