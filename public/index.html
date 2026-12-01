@@ -3,11 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>ClipKosh — Instagram, Facebook &amp; YouTube Video Downloader</title>
-  <meta name="description" content="Download Instagram reels, videos and photos free. No watermark, no login, unlimited, private &amp; secure." />
+  <title>ClipKosh — Facebook &amp; Instagram video downloader</title>
+  <meta name="description" content="Grab a clean, high-quality copy of any public Facebook video or Instagram reel. No watermark, no login, no tracking." />
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-  <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&family=Inter:wght@400;500;600&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,500;9..144,600;9..144,700&family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
@@ -33,9 +33,9 @@
   <main>
     <!-- Hero -->
     <section class="hero">
-      <div class="eyebrow">The Premium Multi-Platform Downloader</div>
-      <h1 class="title">Download <span class="grad">Reels</span>, Videos <br />&amp; Clips in seconds</h1>
-      <p class="subtitle">Paste an Instagram reel link and get a clean HD copy instantly — free, no watermark, no sign-in. Facebook &amp; YouTube coming soon.</p>
+      <div class="eyebrow">Facebook videos &amp; Instagram reels</div>
+      <h1 class="title">Keep the videos you like, <span class="serif">clean</span> and <span class="serif">private</span>.</h1>
+      <p class="subtitle">Paste a public Facebook video or Instagram reel link. We find the original file and hand you a download — no watermark, no sign-in, and we never store your media.</p>
 
       <!-- Paste link flow -->
       <div class="card holder">
@@ -44,7 +44,7 @@
             <span class="paste-icon" aria-hidden="true">
               <svg viewBox="0 0 24 24" width="22" height="22"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71"/></svg>
             </span>
-            <input id="reel-url" type="url" class="paste-input" placeholder="Paste an Instagram reel link…" spellcheck="false" />
+            <input id="reel-url" type="url" class="paste-input" placeholder="Paste a Facebook or Instagram link…" spellcheck="false" />
             <button type="submit" class="btn btn-primary paste-btn" id="download-btn">
               <span class="btn-label">Download</span>
               <span class="spinner" aria-hidden="true"></span>
@@ -52,19 +52,30 @@
           </div>
         </form>
         <div class="paste-helper">
-          <span>Paste link</span><i aria-hidden="true">→</i><span>Hit Download</span>
-          <button type="button" class="sample" id="sample-link">Try a sample reel</button>
+          <span>Facebook</span><i aria-hidden="true">·</i><span>Instagram</span><i aria-hidden="true">·</i><span>Reels &amp; videos</span>
+          <button type="button" class="sample" id="sample-link">Try a sample</button>
         </div>
+
+        <!-- Processing / loading state (shown while the server resolves the link) -->
+        <div class="processing" id="processing" hidden aria-live="polite">
+          <div class="processing-track"><span class="processing-fill" id="procFill"></span></div>
+          <div class="processing-steps">
+            <span class="ps" data-step="0"><i aria-hidden="true"></i>Checking link</span>
+            <span class="ps" data-step="1"><i aria-hidden="true"></i>Fetching media</span>
+            <span class="ps" data-step="2"><i aria-hidden="true"></i>Resolving source</span>
+            <span class="ps" data-step="3"><i aria-hidden="true"></i>Preparing download</span>
+          </div>
+          <p class="processing-note">Usually just a few seconds.</p>
+        </div>
+
         <div class="paste-error" id="paste-error" role="alert" hidden></div>
       </div>
 
       <ul class="chips">
-        <li>Free forever</li>
         <li>No watermark</li>
-        <li>HD quality</li>
         <li>No login</li>
-        <li>Unlimited</li>
-        <li>Private &amp; secure</li>
+        <li>Original quality</li>
+        <li>Nothing stored</li>
       </ul>
     </section>
 
@@ -104,36 +115,47 @@
 
     <!-- Features -->
     <section class="section" id="features">
-      <h2 class="section-title">Why people use <span class="grad">ClipKosh</span></h2>
-      <p class="section-sub">Built to be fast, private and dead simple.</p>
+      <h2 class="section-title">Built around one thing: <span class="serif">getting you the file</span></h2>
+      <p class="section-sub">Nothing fancy, just a downloader that works.</p>
       <div class="grid">
-        <article class="tile"><div class="tile-ico">⚡</div><h3>Lightning fast</h3><p>Media resolves in seconds via the shortest reliable path.</p></article>
-        <article class="tile"><div class="tile-ico">💧</div><h3>No watermark</h3><p>Download the original clean file, not a watermarked re-encode.</p></article>
-        <article class="tile"><div class="tile-ico">🎞️</div><h3>HD quality</h3><p>Keep the highest available source resolution, straight from the CDN.</p></article>
-        <article class="tile"><div class="tile-ico">🕶️</div><h3>No login</h3><p>No Instagram account or any account required. Tap. Download. Done.</p></article>
-        <article class="tile"><div class="tile-ico">♾️</div><h3>Unlimited</h3><p>Download as many reels and videos as you like, whenever.</p></article>
-        <article class="tile"><div class="tile-ico">🔒</div><h3>Private &amp; secure</h3><p>Links are processed anonymously. We never store your media.</p></article>
+        <article class="tile">
+          <div class="tile-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M13 2L3 14h7l-1 8 10-12h-7l1-8z"/></svg></div>
+          <h3>Fast, but not magic</h3><p>We grab the original CDN file directly — no re-encoding, no intermediate waiting.</p>
+        </article>
+        <article class="tile">
+          <div class="tile-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M20 6L9 17l-5-5"/></svg></div>
+          <h3>Clean copy</h3><p>What you get is the original upload — no watermark stamped over it.</p>
+        </article>
+        <article class="tile">
+          <div class="tile-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M4 7h16M4 12h16M4 17h16"/></svg></div>
+          <h3>No account needed</h3><p>Public content only. Paste the link, get the file. That's the whole flow.</p>
+        </article>
+        <article class="tile">
+          <div class="tile-ico" aria-hidden="true"><svg viewBox="0 0 24 24" width="24" height="24"><path fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg></div>
+          <h3>Nothing stored</h3><p>Links are processed anonymously and discarded. We don't keep your media.</p>
+        </article>
       </div>
     </section>
 
     <!-- How it works -->
     <section class="section" id="how">
-      <h2 class="section-title">How it <span class="grad">works</span></h2>
+      <h2 class="section-title">Three steps, no detours</h2>
       <div class="steps">
-        <div class="step"><span class="step-num">1</span><h3>Copy the link</h3><p>Open Instagram, Facebook or YouTube, pick the video you want, and copy its share link.</p></div>
-        <div class="step"><span class="step-num">2</span><h3>Paste it here</h3><p>Drop the link into the box above and press Download.</p></div>
-        <div class="step"><span class="step-num">3</span><h3>Save the file</h3><p>Your video appears. Tap Save video and it lands on your device.</p></div>
+        <div class="step"><span class="step-num">1</span><h3>Copy the link</h3><p>Open the video or reel on Facebook or Instagram and copy its share link.</p></div>
+        <div class="step"><span class="step-num">2</span><h3>Paste it here</h3><p>Drop the link in the box above. It starts the moment you paste.</p></div>
+        <div class="step"><span class="step-num">3</span><h3>Save the file</h3><p>Preview it, then hit Save video. It lands on your device, ready to keep.</p></div>
       </div>
     </section>
 
     <!-- FAQ -->
     <section class="section" id="faq">
-      <h2 class="section-title">Frequently asked <span class="grad">questions</span></h2>
+      <h2 class="section-title">Questions, answered</h2>
       <div class="faq">
-        <details class="faq-item"><summary>Is this free?<span class="chev">⌄</span></summary><p>Yes — completely free with no limits, no watermark and no registration.</p></details>
-        <details class="faq-item"><summary>Does it work for private accounts?<span class="chev">⌄</span></summary><p>No. We can only download public reels and videos. Private posts aren't accessible.</p></details>
-        <details class="faq-item"><summary>Which sites are supported?<span class="chev">⌄</span></summary><p>Right now: Instagram reels &amp; videos. Facebook and YouTube support are on their way.</p></details>
-        <details class="faq-item"><summary>Is it safe to use?<span class="chev">⌄</span></summary><p>Your link is processed anonymously and never stored. We fetch the file fresh each time.</p></details>
+        <details class="faq-item"><summary>Is this free?<span class="chev" aria-hidden="true">+</span></summary><p>Yes — free, with no limits. We don't watermark anything and there's no sign-up.</p></details>
+        <details class="faq-item"><summary>Does it work for private accounts?<span class="chev" aria-hidden="true">+</span></summary><p>No. We can only fetch public videos and reels. Private posts aren't reachable, and we won't try to get around that.</p></details>
+        <details class="faq-item"><summary>Which sites are supported?<span class="chev" aria-hidden="true">+</span></summary><p>Public Facebook videos (including Reels) and public Instagram reels &amp; videos. YouTube is currently paused.</p></details>
+        <details class="faq-item"><summary>Is it safe to use?<span class="chev" aria-hidden="true">+</span></summary><p>Your link is processed on the fly and never stored. We fetch the original file fresh each time and hand it to you directly.</p></details>
+        <details class="faq-item"><summary>Why does it sometimes say "couldn't reach the media"?<span class="chev" aria-hidden="true">+</span></summary><p>That usually means the post was removed, is region-locked, or the platform is rate-limiting our servers. Wait a minute and try again — and double-check the link is public.</p></details>
       </div>
     </section>
   </main>

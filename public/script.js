@@ -25,6 +25,62 @@
 
   var SAMPLE_URL = "https://www.instagram.com/instagram/reel/DgLBIFYxY4O/";
 
+  // Processing indicator elements.
+  var proc = document.getElementById("processing");
+  var procFill = document.getElementById("procFill");
+  var procSteps = Array.prototype.slice.call(document.querySelectorAll("#processing .ps"));
+
+  /**
+   * Lightweight step-by-step progress indicator. The server resolves in a
+   * single request, so we animate a believable timeline (steps advance on a
+   * timer) and snap to 100% the moment the result lands — keeping the UI
+   * alive without pretending to show real backend progress.
+   */
+  var progress = {
+    timer: null,
+    start: function () {
+      if (!proc) return;
+      proc.hidden = false;
+      procFill.style.width = "0%";
+      procSteps.forEach(function (el, i) {
+        el.classList.remove("active", "done");
+        if (i === 0) el.classList.add("active");
+      });
+      var t0 = Date.now();
+      var stepDur = 2400; // ms per step toward completion
+      this.timer = setInterval(function () {
+        var elapsed = Date.now() - t0;
+        var pct = Math.min(92, 100 * (elapsed / (stepDur * 4)));
+        procFill.style.width = pct + "%";
+        var step = Math.min(3, Math.floor(elapsed / stepDur));
+        procSteps.forEach(function (el, i) {
+          if (i < step) el.classList.add("done");
+          else el.classList.remove("done");
+          el.classList.toggle("active", i === step);
+        });
+      }, 250);
+    },
+    finish: function () {
+      if (!proc) return;
+      clearInterval(this.timer);
+      this.timer = null;
+      procFill.style.width = "100%";
+      procSteps.forEach(function (el) {
+        el.classList.add("done");
+        el.classList.remove("active");
+      });
+      setTimeout(function () { proc.hidden = true; }, 500);
+    },
+    stop: function () {
+      if (!proc) return;
+      clearInterval(this.timer);
+      this.timer = null;
+      proc.hidden = true;
+      procFill.style.width = "0%";
+      procSteps.forEach(function (el) { el.classList.remove("active", "done"); });
+    },
+  };
+
   function prepareUrl(raw) {
     var s = String(raw || "").trim();
     if (!s) return null;
@@ -55,21 +111,30 @@
     btn.classList.toggle("loading", on);
     btn.disabled = on;
     input.disabled = on;
+    if (on) progress.start();
   }
 
-  // Human-readable hint for the server's yt-dlp detail codes.
-  function ytDetailHint(detail) {
+  // Human-readable hint for the server's error detail codes (Facebook/Instagram
+  // social errors + the legacy YouTube yt-dlp codes).
+  function detailHint(detail) {
     switch (detail) {
       case "BOT":
-        return "YouTube flagged this request as automated (bot check). Try again in a few minutes.";
+        return "The platform flagged this request as automated. Wait a few minutes and try again.";
       case "AGE":
         return "This video is age-restricted and needs sign-in cookies configured on the server.";
       case "REGION":
         return "This video isn't available in your region.";
       case "PRIVATE":
-        return "Private videos can't be downloaded without the owner's access.";
+        return "This content is private, so it can't be downloaded without the owner's access.";
       case "UNAVAILABLE":
-        return "This video is unavailable or has been removed.";
+      case "REMOVED":
+        return "This content has been removed, or the link is broken.";
+      case "RATE_LIMIT":
+        return "Too many requests were sent too quickly — wait a minute and retry.";
+      case "AUTH":
+        return "This content is behind a login, or a temporary rate limit is in place — try again shortly.";
+      case "INVALID":
+        return "That doesn't look like a valid link.";
       default:
         return "";
     }
@@ -81,8 +146,8 @@
     if (detail) {
       var hint = document.createElement("div");
       hint.className = "error-detail";
-      hint.textContent = ytDetailHint(detail);
-      errorBox.appendChild(hint);
+      hint.textContent = detailHint(detail);
+      if (hint.textContent) errorBox.appendChild(hint);
     }
     errorBox.hidden = false;
   }
@@ -224,7 +289,11 @@
         if (a0) url += "&aud=" + encodeURIComponent(a0.id);
       }
     } else {
-      url = "/api/download?url=" + encodeURIComponent(v.url);
+      url =
+        "/api/download?url=" +
+        encodeURIComponent(v.url) +
+        "&ref=" +
+        encodeURIComponent(window.__ckPlatform || "");
       if (!v.hasAudio) {
         var a1 = selectedAudio();
         var aUrl = a1 ? a1.url : "";
@@ -247,7 +316,9 @@
         : "/api/download-audio?url=" +
           encodeURIComponent(aSel.url) +
           "&abr=" +
-          (aSel.abr || 192);
+          (aSel.abr || 192) +
+          "&ref=" +
+          encodeURIComponent(window.__ckPlatform || "");
       audioLink.hidden = false;
     } else {
       audioLink.removeAttribute("href");
@@ -299,10 +370,12 @@
       .then(function (res) {
         clearTimeout(timer);
         if (res.ok && res.data && res.data.downloadUrl) {
+          progress.finish();
           setResult(res.data);
           showToast("Media ready");
           return;
         }
+        progress.stop();
         if (res.data && res.data.error) {
           showError(res.data.error, res.data.detail);
           return;
@@ -320,6 +393,7 @@
       })
       .catch(function (err) {
         clearTimeout(timer);
+        progress.stop();
         if (err && err.name === "AbortError") {
           showError("Request timed out. The server may be busy — try again in a moment.");
         } else {
@@ -396,6 +470,20 @@
   // Show whether the API (Express backend) is actually reachable. If it shows
   // "API offline", the current URL is serving static files only, so the
   // backend isn't running there.
+  // FAQ: only one item open at a time. Native <details> emits a "toggle" event
+  // for every open/close triggered by mouse, keyboard (Enter/Space) or touch,
+  // so we enforce single-open from a single delegated place — no per-element
+  // listeners, and works even if a future detail is added dynamically.
+  var faqItems = Array.prototype.slice.call(document.querySelectorAll(".faq-item"));
+  faqItems.forEach(function (item) {
+    item.addEventListener("toggle", function () {
+      if (!item.open) return;
+      faqItems.forEach(function (other) {
+        if (other !== item && other.open) other.open = false;
+      });
+    });
+  });
+
   var apiStatus = document.getElementById("api-status");
   function checkApi() {
     apiStatus.textContent = "API…";

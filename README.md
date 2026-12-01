@@ -26,9 +26,13 @@ Browsers cannot fetch these media files directly (CORS + platform protections), 
 5. **`GET /api/download-audio-yt?url=…&fmt=…&abr=…`** — YouTube audio → MP3 via `yt-dlp` + ffmpeg transcode (abr 32–320).
 
 Media extraction per platform:
-- **Instagram** — headless Chromium render (Puppeteer) → static `og:video` / `video_versions` scrape → optional external resolver.
-- **Facebook** — static `og:video` / JSON `playable_url` scrape, with a browser-render fallback.
+- **Instagram** — static scrape first (fast; strict `video_versions` / `og:video` only) → headless Chromium render → optional external resolver (`RESOLVER_URL`). Results are cached per reel.
+- **Facebook** — static scrape (with optional cookies) → lighter mobile page (`m.facebook.com`) → headless Chromium render. Consent/login walls are detected and skipped automatically. Results are cached per post.
 - **YouTube** — the [yt-dlp](https://github.com/yt-dlp/yt-dlp) tool fetches the best mp4 stream (≤1080p). The server must have `yt-dlp` installed (see below). YouTube results also include an **MP3 audio** download (transcoded on the fly with ffmpeg).
+
+All extractions go through a hardened pipeline: URL normalization (folds `m.`/short aliases, strips tracking params), fetch retries with exponential backoff on transient/rate-limit statuses, per-attempt timeouts, and specific error codes (private / removed / region-locked / rate-limited / invalid) surfaced to the UI instead of one catch-all message.
+
+Optional platform cookies (Netscape format, same encoding rules as `YOUTUBE_COOKIES[_B64]`): `FACEBOOK_COOKIES` / `FACEBOOK_COOKIES_B64` and `INSTAGRAM_COOKIES` / `INSTAGRAM_COOKIES_B64`. These help when the hosting site shows a login/consent wall or rate-limits datacenter IPs.
 
 ## Run
 

@@ -151,14 +151,13 @@ function sleep(ms) {
 
 // Puppeteer must find the Chrome installed during build. Render's build
 // installs Chrome into the in-app cache (via render-build.sh) so it survives
-// into the runtime image; keep runtime pointed at that same place.
+// into the runtime image; point at that when it exists. Locally we let
+// Puppeteer use its default cache instead of forcing a missing folder.
 if (!process.env.PUPPETEER_CACHE_DIR) {
-  process.env.PUPPETEER_CACHE_DIR = path.join(
-    __dirname,
-    "..",
-    ".cache",
-    "puppeteer"
-  );
+  const projCache = path.join(__dirname, "..", ".cache", "puppeteer");
+  if (fs.existsSync(projCache)) {
+    process.env.PUPPETEER_CACHE_DIR = projCache;
+  }
 }
 
 /** Is the yt-dlp binary usable on this server? (memoized after first check) */
@@ -180,18 +179,41 @@ app.use(express.static(publicDir));
 
 /* ---------------- media extraction ---------------- */
 
-/** Pull the first http(s) URL from a JSON video_versions block. */
+/**
+ * Pull all http(s) URLs from a JSON video_versions block.
+ * Strict: returns [] unless a real video_versions array is present, so the
+ * caller never mistakes an unrelated embedded asset for the video.
+ */
 function parseVideoUrlsFromHtml(html) {
   const urlSet = new Set();
   const blockMatch = html.match(/"video_versions":\s*\[([^]*?)\]/);
-  const source = blockMatch ? blockMatch[1] : html;
+  if (!blockMatch) return [];
   const re = /"url":"([^"]+)"/g;
   let m;
-  while ((m = re.exec(source))) {
+  while ((m = re.exec(blockMatch[1]))) {
     const u = m[1].replace(/\\u0026/g, "&").replace(/\\\//g, "/");
     if (/^https?:\/\//.test(u) && !urlSet.has(u)) urlSet.add(u);
   }
   return [...urlSet];
+}
+
+/** Highest-resolution URL from a video_versions block (or first if no heights). */
+function pickBestVideo(html) {
+  const blockMatch = html.match(/"video_versions":\s*\[([^]*?)\]/);
+  if (!blockMatch) return null;
+  const re = /"height":\s*(\d+),[^]*?"url":"([^"]+)"/g;
+  let m, best = null, bestH = -1;
+  while ((m = re.exec(blockMatch[1]))) {
+    const h = +m[1];
+    const u = m[2].replace(/\\u0026/g, "&").replace(/\\\//g, "/");
+    if (/^https?:\/\//.test(u) && h > bestH) {
+      best = u;
+      bestH = h;
+    }
+  }
+  if (best) return best;
+  const first = parseVideoUrlsFromHtml(html);
+  return first.length ? first[0] : null;
 }
 
 /** Static scrape: og:video / og:video:secure_url / video_url. */
@@ -221,20 +243,234 @@ function parseThumb(html) {
 
 /* ---------------- platform helpers ---------------- */
 
-/** Which source does this URL belong to? Returns null if unsupported. */
-function detectPlatform(rawUrl) {
+/** Base CDN referers per platform (hosts hotlink by origin). */
+const PLATFORM_REFERER = {
+  instagram: "https://www.instagram.com/",
+  facebook: "https://www.facebook.com/",
+  youtube: "https://www.youtube.com/",
+};
+
+/** Pick the CDN referer that matches a media URL's origin. */
+function refererForUrl(url, ref) {
+  const platform = String(ref || "").toLowerCase();
+  if (PLATFORM_REFERER[platform]) return PLATFORM_REFERER[platform];
+  try {
+    const h = new URL(url).hostname.toLowerCase();
+    if (/instagram\.com|c\.instagram\.com|cdninstagram\.com/.test(h)) {
+      return PLATFORM_REFERER.instagram;
+    }
+    if (/facebook\.com|fb\.watch|fbcdn\.net/.test(h)) {
+      return PLATFORM_REFERER.facebook;
+    }
+    if (/youtube\.com|youtu\.be|googlevideo\.com|ggpht\.com/.test(h)) {
+      return PLATFORM_REFERER.youtube;
+    }
+  } catch (e) { /* ignore */ }
+  return PLATFORM_REFERER.instagram;
+}
+
+/**
+ * Normalize an incoming share URL into a canonical, fetchable form:
+ *  - trims whitespace + common copy-paste decorations (quotes/brackets)
+ *  - guarantees an http(s) scheme
+ *  - folds well-known mobile/short aliases onto their primary host
+ * Returns the canonical URL string, or null when it isn't a usable URL.
+ */
+function normalizeUrl(rawUrl) {
+  let s = String(rawUrl || "").trim();
+  if (!s) return null;
+  s = s.replace(/^["'(<]+|["')>]+$/g, "");
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(s)) s = "https://" + s;
   let u;
   try {
-    u = new URL(rawUrl);
+    u = new URL(s);
   } catch (e) {
     return null;
   }
-  const h = u.hostname.toLowerCase();
-  if (/(?:^|\.)instagram\.com$/.test(h)) return "instagram";
-  if (/(?:^|\.)facebook\.com$/.test(h) || /(?:^|\.)fb\.watch$/.test(h)) return "facebook";
-  if (/(?:^|\.)youtube\.com$/.test(h) || /(?:^|\.)youtu\.be$/.test(h)) return "youtube";
+  if (!/^https?:$/.test(u.protocol)) return null;
+  const host = u.hostname.toLowerCase().replace(/^www\./, "");
+  const alias = {
+    "instagram.com": "instagram.com",
+    "instagr.am": "instagram.com",
+    "m.instagram.com": "instagram.com",
+    "facebook.com": "facebook.com",
+    "m.facebook.com": "facebook.com",
+    "mbasic.facebook.com": "facebook.com",
+    "fb.watch": "fb.watch",
+    "youtube.com": "youtube.com",
+    "m.youtube.com": "youtube.com",
+    "youtu.be": "youtu.be",
+  };
+  const canonical = alias[host];
+  if (!canonical) return null;
+  // Keep alias hosts exactly as they are (they're meaningful for parsing).
+  if (canonical !== "youtu.be" && canonical !== "fb.watch") {
+    u.hostname = "www." + canonical;
+  } else {
+    u.hostname = canonical;
+  }
+  // Drop tracking noise that never helps extraction but can confuse scrapers.
+  if (canonical === "instagram.com") {
+    for (const k of ["igshid", "utm_source", "utm_medium", "utm_campaign"]) {
+      u.searchParams.delete(k);
+    }
+  }
+  return u.toString();
+}
+
+/** Which source does this URL belong to? Returns null if unsupported. */
+function detectPlatform(rawUrl) {
+  const norm = normalizeUrl(rawUrl);
+  if (!norm) return null;
+  const h = new URL(norm).hostname.toLowerCase();
+  if (/instagram\.com$/.test(h)) return "instagram";
+  if (/facebook\.com$/.test(h) || /fb\.watch$/.test(h)) return "facebook";
+  if (/youtube\.com$/.test(h) || /youtu\.be$/.test(h)) return "youtube";
   return null;
 }
+
+/** A short stable id for a post/video, for caching and message contexts. */
+function shortcodeOf(platform, url) {
+  try {
+    const u = new URL(url);
+    const p = u.pathname.replace(/^\/+/, "").replace(/\/+$/, "");
+    if (platform === "instagram") {
+      const m = p.match(/(?:reel|reels|p|tv|stories)\/([\w-]+)/);
+      return (m && m[1]) || p.split("/")[0] || null;
+    }
+    if (platform === "facebook") {
+      const m = p.match(/\/(\d+)(?:\/|$)/);
+      return (m && m[1]) || u.searchParams.get("v") || null;
+    }
+    if (platform === "youtube") return ytId(url);
+  } catch (e) { /* ignore */ }
+  return null;
+}
+
+/**
+ * fetch wrapper with exponential backoff + per-attempt timeout.
+ * Retries only on the listed transient/rate-limit statuses; returns the
+ * final Response (ok or not) after exhausting attempts, and throws only on a
+ * hard abort/network failure that outlives retries.
+ */
+async function fetchWithRetry(url, options, cfg) {
+  cfg = cfg || {};
+  const attempts = cfg.attempts || 3;
+  const baseDelay = cfg.backoffMs || 400;
+  const maxDelay = cfg.maxBackoffMs || 2000;
+  const timeoutMs = cfg.timeoutMs || 20000;
+  const retryOnStatus = cfg.retryOnStatus || new Set([429, 500, 502, 503, 504]);
+  let lastErr = null;
+  for (let i = 0; i < attempts; i++) {
+    const controller = new AbortController();
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
+    try {
+      const res = await fetch(url, { ...options, signal: controller.signal });
+      clearTimeout(timer);
+      if (res.ok || !retryOnStatus.has(res.status)) return res;
+      // Transient/rate-limit → backoff and retry.
+    } catch (e) {
+      clearTimeout(timer);
+      if (e && e.name === "AbortError") throw e; // timeout is a hard stop
+      lastErr = e;
+    }
+    if (i < attempts - 1) {
+      await sleep(Math.min(maxDelay, baseDelay * Math.pow(2, i)));
+    }
+  }
+  if (lastErr) throw lastErr;
+  return null;
+}
+
+/** Load a Netscape-format cookies file from env (file path or inline/base64). */
+function loadCookiesFile(b64Env, fileEnv, tag) {
+  const b64 = process.env[b64Env];
+  if (b64) {
+    try {
+      const decoded = Buffer.from(b64, "base64").toString("utf8");
+      const p = path.join(os.tmpdir(), "clipkosh-" + tag + "-cookies.txt");
+      fs.writeFileSync(p, decoded);
+      return p;
+    } catch (e) {
+      return null;
+    }
+  }
+  const raw = process.env[fileEnv];
+  if (!raw) return null;
+  if (fs.existsSync(raw)) return raw;
+  if (/^# Netscape/i.test(raw.trim())) {
+    const p = path.join(os.tmpdir(), "clipkosh-" + tag + "-cookies.txt");
+    try {
+      fs.writeFileSync(p, raw);
+      return p;
+    } catch (e) {
+      return null;
+    }
+  }
+  return raw;
+}
+const FB_COOKIES_FILE = loadCookiesFile("FACEBOOK_COOKIES_B64", "FACEBOOK_COOKIES", "fb");
+const IG_COOKIES_FILE = loadCookiesFile("INSTAGRAM_COOKIES_B64", "INSTAGRAM_COOKIES", "ig");
+
+/** Netscape cookie file → "name=value; ..." header string. */
+function cookieHeader(file) {
+  if (!file || !fs.existsSync(file)) return "";
+  try {
+    const lines = fs.readFileSync(file, "utf8").split("\n");
+    const parts = [];
+    for (const line of lines) {
+      if (!line || line.startsWith("#")) continue;
+      const f = line.split("\t");
+      // Netscape: domain flag path secure expiry name value → f[5], f[6]
+      if (f.length >= 7 && f[0].trim() && f[5] && f[6] && f[4].toLowerCase() !== "true") {
+        parts.push(f[5].trim() + "=" + f[6].trim());
+      }
+    }
+    return parts.join("; ");
+  } catch (e) {
+    return "";
+  }
+}
+
+/** Turn a Cookie header into Puppeteer cookie descriptors. */
+function cookiesFromHeader(header) {
+  if (!header) return [];
+  return header
+    .split(";")
+    .map((s) => s.trim())
+    .filter(Boolean)
+    .map((pair) => {
+      const i = pair.indexOf("=");
+      if (i <= 0) return null;
+      return { name: pair.slice(0, i).trim(), value: pair.slice(i + 1).trim(), path: "/" };
+    })
+    .filter(Boolean);
+}
+
+/**
+ * Classify a social-platform failure into a specific, user-facing reason.
+ * Returns null when nothing definitive is found (caller falls back to generic).
+ */
+function classifySocialError(platform, status, body) {
+  const s = String(body || "").toLowerCase();
+  if (status === 429 || /rate limit|too many requests|please slow down|try again later|blocked temporar/i.test(s)) {
+    return { code: "RATE_LIMIT", message: "Too many requests were sent too quickly — please wait a minute and retry." };
+  }
+  if (status === 404) {
+    return { code: "REMOVED", message: "This content has been removed or the link is misspelled." };
+  }
+  if (status === 401 || status === 403 || /login|log in|sign in|session|account required|take a break/i.test(s)) {
+    return { code: "AUTH", message: "This content is behind a login, or a temporary rate limit is in place — try again shortly." };
+  }
+  if (/private|is private|not available.*login|login to view|sign up to see|only available to members/i.test(s)) {
+    return { code: "PRIVATE", message: "This content is private, so it can't be downloaded without the owner's access." };
+  }
+  if (/page isn't available|page is not available|couldn't find|content not found|has been removed|sorry, this page|post unavailable|unavailable|not found/i.test(s)) {
+    return { code: "REMOVED", message: "This content has been removed, or the link is broken." };
+  }
+  return null;
+}
+
 
 /** Extract an 11-char YouTube video id from a URL. */
 function ytId(rawUrl) {
@@ -253,15 +489,50 @@ function ytId(rawUrl) {
   return null;
 }
 
-/** Pull a Facebook video URL from an HTML/JSON blob (prefers HD). */
+/**
+ * A direct media URL looks like a normal http(s) file, not an HLS/DASH
+ * manifest. Facebook hands out m3u8/mpd manifests for live/adaptive streams,
+ * which we can't proxy as a single downloadable file — skip those.
+ */
+function isDownloadableMediaUrl(u) {
+  if (!/^https?:\/\//.test(u)) return false;
+  if (/\.m3u8(\?|$)/i.test(u) || /\.mpd(\?|$)/i.test(u)) return false;
+  return true;
+}
+
+/** Unescape a Facebook HTML/JSON-embedded media URL. */
+function fixMediaUrl(raw) {
+  if (!raw) return null;
+  return raw
+    .replace(/\\u([0-9a-fA-F]{4})/g, (_, h) =>
+      String.fromCharCode(parseInt(h, 16))
+    )
+    .replace(/\\\//g, "/")
+    .replace(/\\u0026/g, "&");
+}
+
+/** Pull a Facebook video URL from an HTML/JSON blob (prefers HD, direct). */
 function parseFacebookVideo(html) {
-  let m = html.match(/"playable_url_quality_hd":"([^"]+)"/);
-  if (!m) m = html.match(/"playable_url":"([^"]+)"/);
-  if (m) {
-    const u = m[1].replace(/\\u0026/g, "&").replace(/\\\//g, "/");
-    if (/^https?:\/\//.test(u)) return u;
+  const patterns = [
+    /"playable_url_quality_hd":"([^"]+)"/,
+    /"playable_url":"([^"]+)"/,
+    /"browser_native_hd_url":"([^"]+)"/,
+    /"browser_native_sd_url":"([^"]+)"/,
+    /"hd_src_no_ratelimit":"([^"]+)"/,
+    /"sd_src_no_ratelimit":"([^"]+)"/,
+    /"hd_src":"([^"]+)"/,
+    /"sd_src":"([^"]+)"/,
+  ];
+  for (const re of patterns) {
+    const m = html.match(re);
+    if (m) {
+      const u = fixMediaUrl(m[1]);
+      if (isDownloadableMediaUrl(u)) return u;
+    }
   }
-  return parseStatic(html);
+  const staticUrl = parseStatic(html);
+  if (isDownloadableMediaUrl(fixMediaUrl(staticUrl))) return fixMediaUrl(staticUrl);
+  return null;
 }
 
 /**
@@ -507,7 +778,7 @@ async function fetchToTemp(url, destPath) {
   const res = await fetch(url, {
     headers: {
       "User-Agent": USER_AGENT,
-      Referer: "https://www.youtube.com/",
+      Referer: refererForUrl(url),
     },
     redirect: "follow",
     signal: AbortSignal.timeout(120000),
@@ -681,7 +952,7 @@ async function headLength(url) {
   try {
     const r = await fetch(url, {
       method: "HEAD",
-      headers: { "User-Agent": USER_AGENT, Referer: "https://www.instagram.com/" },
+      headers: { "User-Agent": USER_AGENT, Referer: refererForUrl(url) },
     });
     if (!r.ok) return 0;
     const len = parseInt(r.headers.get("content-length") || "0", 10);
@@ -713,131 +984,157 @@ function getBrowser() {
   return browserPromise;
 }
 
-/** Render a page in headless Chromium and return its final HTML. */
-async function renderHtml(pageUrl, marker) {
+/**
+ * Render a page in headless Chromium and extract media from the live DOM.
+ * Cookie-aware, with short bounded waits so a slow render can't stall the
+ * whole request. `parse(html)` is platform-specific; otherwise we fall back
+ * to the generic video_url / og:video scrapes.
+ */
+async function renderPageForMedia(pageUrl, opts) {
+  opts = opts || {};
   const browser = await getBrowser();
   const page = await browser.newPage();
   try {
     await page.setUserAgent(USER_AGENT);
     await page.setViewport({ width: 1280, height: 900 });
-    await page.goto(pageUrl, { waitUntil: "domcontentloaded", timeout: 45000 });
-    if (marker) {
+    const cks = cookiesFromHeader(opts.cookies);
+    if (cks.length) {
+      const host = new URL(pageUrl).hostname;
+      for (const c of cks) c.domain = host;
+      await page.setCookie(...cks).catch(() => {});
+    }
+    await page.goto(pageUrl, { waitUntil: "domcontentloaded", timeout: 30000 });
+    if (opts.marker) {
       await page
         .waitForFunction(
           (m) => document.documentElement.outerHTML.includes(m),
-          { timeout: 30000 },
-          marker
+          { timeout: 15000 },
+          opts.marker
         )
         .catch(() => {});
     }
-    await new Promise((r) => setTimeout(r, 1500));
-    return await page.evaluate(() => document.documentElement.outerHTML);
-  } finally {
-    await page.close().catch(() => {});
-  }
-}
-
-async function extractWithBrowser(pageUrl) {
-  const browser = await getBrowser();
-  const page = await browser.newPage();
-  try {
-    await page.setUserAgent(USER_AGENT);
-    await page.setViewport({ width: 1280, height: 900 });
-    await page.goto(pageUrl, { waitUntil: "domcontentloaded", timeout: 45000 });
-
-    await page
-      .waitForFunction(
-        () => document.documentElement.outerHTML.includes("video_versions"),
-        { timeout: 30000 }
-      )
-      .catch(() => {});
-    await new Promise((r) => setTimeout(r, 1500));
-
+    // Small bounded settle — over-waiting here multiplies latency for every resolve.
+    await new Promise((r) => setTimeout(r, opts.settleMs || 650));
     const html = await page.evaluate(() => document.documentElement.outerHTML);
-    const fromBrowser = parseVideoUrlsFromHtml(html);
-    let thumb = parseThumb(html);
-    // The image CDN requires session cookies, so download the thumbnail inside the
-    // rendered page (cookie-aware) and return it as a data URI.
-    if (thumb) {
-      const dataUri = await page
-        .evaluate(async (u) => {
-          try {
-            const r = await fetch(u, { credentials: "include" });
-            if (!r.ok) return null;
-            const blob = await r.blob();
-            return await new Promise((resolve) => {
-              const fr = new FileReader();
-              fr.onload = () => resolve(fr.result);
-              fr.readAsDataURL(blob);
-            });
-          } catch (e) {
-            return null;
-          }
-        }, thumb)
-        .catch(() => null);
-      if (dataUri) thumb = dataUri;
+    let result = opts.parse ? opts.parse(html) : null;
+    if (!result || !result.video) {
+      const best = pickBestVideo(html);
+      if (best) result = { video: best, thumb: parseThumb(html) };
     }
-    if (fromBrowser.length) return { video: fromBrowser[0], thumb };
-    const staticUrl = parseStatic(html);
-    if (staticUrl) return { video: staticUrl, thumb };
-    return { video: null, thumb };
+    if (!result) result = { video: parseStatic(html) || null, thumb: parseThumb(html) };
+    return result;
   } finally {
     await page.close().catch(() => {});
   }
 }
 
-/** Extract a Facebook video URL. */
+/**
+ * Extract a Facebook video URL.
+ * Chain: static page (with cookies, retry) → mobile variant → headless render.
+ * Returns null when no playable URL is found.
+ */
 async function extractFacebook(pageUrl) {
+  const cookie = FB_COOKIES_FILE ? cookieHeader(FB_COOKIES_FILE) : "";
+
+  const attemptStatic = async (target) => {
+    const res = await fetchWithRetry(
+      target,
+      { headers: { "User-Agent": USER_AGENT, ...(cookie ? { Cookie: cookie } : {}) } },
+      { timeoutMs: 15000, attempts: 2 }
+    );
+    if (!res) return null;
+    const html = await res.text();
+    // A consent/login wall won't carry playable_url — skip straight to the browser.
+    if (/consent|login|sign in|checkpoint|support\.facebook\.com/i.test(html) && !/playable_url/i.test(html)) {
+      return null;
+    }
+    const v = parseFacebookVideo(html);
+    if (v) return { video: v, thumb: parseThumb(html) };
+    return null;
+  };
+
   try {
-    const res = await fetch(pageUrl, {
-      headers: { "User-Agent": USER_AGENT },
-    });
-    if (res.ok) {
-      const html = await res.text();
-      const v = parseFacebookVideo(html);
-      if (v) return { video: v, thumb: parseThumb(html) };
+    const r = await attemptStatic(pageUrl);
+    if (r) return r;
+  } catch (e) { /* fall through */ }
+
+  // Lighter mobile page often embeds playable_url without a login wall.
+  try {
+    const mUrl = pageUrl.replace(/^https?:\/\/(www\.|m\.)?/, "https://m.");
+    if (mUrl !== pageUrl) {
+      const r = await attemptStatic(mUrl);
+      if (r) return r;
     }
   } catch (e) { /* ignore */ }
 
   try {
-    const html = await renderHtml(pageUrl, "playable_url");
-    const v = parseFacebookVideo(html);
-    if (v) return { video: v, thumb: parseThumb(html) };
+    const r = await renderPageForMedia(pageUrl, {
+      cookies: cookie,
+      marker: "playable_url",
+      parse: (html) => {
+        const v = parseFacebookVideo(html);
+        return v ? { video: v, thumb: parseThumb(html) } : null;
+      },
+    });
+    if (r && r.video) return r;
   } catch (e) {
     console.warn("[clipkosh] facebook browser extraction failed:", e.message);
   }
   return null;
 }
 
-/** Instagram extraction chain: browser → static scrape → external resolver. */
+/**
+ * Extract an Instagram video/reel URL.
+ * Chain: static page (fast, cookie-aware, retry) → headless render → external resolver.
+ * Static-first avoids the slow browser launch on the common public-post path.
+ */
 async function extractInstagram(pageUrl) {
+  const cookie = IG_COOKIES_FILE ? cookieHeader(IG_COOKIES_FILE) : "";
+
+  const attemptStatic = async () => {
+    const res = await fetchWithRetry(
+      pageUrl,
+      { headers: { "User-Agent": USER_AGENT, ...(cookie ? { Cookie: cookie } : {}) } },
+      { timeoutMs: 15000, attempts: 2 }
+    );
+    if (!res || !res.ok) return null;
+    const html = await res.text();
+    const best = pickBestVideo(html);
+    if (best) return { video: best, thumb: parseThumb(html) };
+    const staticUrl = parseStatic(html);
+    if (staticUrl) return { video: staticUrl, thumb: parseThumb(html) };
+    return null;
+  };
+
   try {
-    const r = await extractWithBrowser(pageUrl);
-    if (r.video) return r;
+    const r = await attemptStatic();
+    if (r) return r;
+  } catch (e) { /* fall through to browser */ }
+
+  try {
+    const r = await renderPageForMedia(pageUrl, {
+      cookies: cookie,
+      marker: "video_versions",
+    });
+    if (r && r.video) return r;
   } catch (e) {
-    console.warn("[clipkosh] browser extraction failed:", e.message);
+    console.warn("[clipkosh] instagram browser extraction failed:", e.message);
   }
 
-  try {
-    const res = await fetch(pageUrl, {
-      headers: { "User-Agent": USER_AGENT },
-    });
-    if (res.ok) {
-      const html = await res.text();
-      const staticUrl = parseStatic(html);
-      if (staticUrl) return { video: staticUrl, thumb: parseThumb(html) };
-    }
-  } catch (e) { /* ignore */ }
-
+  // External resolver fallback (optional — set RESOLVER_URL to enable).
   const resolver = process.env.RESOLVER_URL;
   if (resolver) {
     try {
-      const r = await fetch(resolver, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ url: pageUrl }),
-      });
-      if (r.ok) {
+      const r = await fetchWithRetry(
+        resolver,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: pageUrl }),
+        },
+        { timeoutMs: 20000, attempts: 2 }
+      );
+      if (r && r.ok) {
         const data = await r.json();
         const mediaUrl = data.downloadUrl || (data.data && data.data[0]);
         if (mediaUrl && /^https?:\/\//.test(mediaUrl)) {
@@ -854,8 +1151,15 @@ async function extractInstagram(pageUrl) {
  * Throws { code: "YTDLP_MISSING" } when YouTube requires yt-dlp and it's absent.
  */
 async function extractMedia(pageUrl, platform) {
-  if (platform === "instagram") return extractInstagram(pageUrl);
-  if (platform === "facebook") return extractFacebook(pageUrl);
+  // Cache resolved results per post/video so repeat lookups skip the whole chain.
+  if (platform === "instagram" || platform === "facebook") {
+    const key = platform.slice(0, 2) + ":" + (shortcodeOf(platform, pageUrl) || pageUrl);
+    const cached = cacheGet(key);
+    if (cached) return cached;
+    const r = platform === "instagram" ? await extractInstagram(pageUrl) : await extractFacebook(pageUrl);
+    if (r && r.video) cacheSet(key, r);
+    return r;
+  }
   if (platform === "youtube") {
     const id = ytId(pageUrl);
     if (!id) return null;
@@ -920,35 +1224,53 @@ app.post("/api/resolve", async (req, res) => {
   try {
     const { url } = req.body || {};
     if (!url) {
-      return res.status(400).json({ error: "url missing hai." });
+      return res.status(400).json({ error: "Please paste a link first." });
     }
 
-    const platform = detectPlatform(url);
+    const targetUrl = normalizeUrl(url);
+    if (!targetUrl) {
+      return res.status(400).json({
+        error: "That doesn't look like a valid Instagram, Facebook, or YouTube link.",
+        detail: "INVALID",
+      });
+    }
+
+    const platform = detectPlatform(targetUrl);
     if (!platform) {
       return res.status(400).json({
         error: "That link isn't from Instagram, Facebook, or YouTube.",
+        detail: "INVALID",
       });
     }
 
-    // TEMPORARY: only Instagram is enabled right now. YouTube and Facebook are
-    // paused because of anti-bot/provider issues (bots were returning BOT /
-    // UNAVAILABLE). Re-enable once those are resolved.
-    if (platform !== "instagram") {
+    // YouTube stays paused (anti-bot/provider issues) until its yt-dlp
+    // pipeline is re-validated. Facebook/Instagram are fully enabled.
+    if (platform === "youtube") {
       return res.status(422).json({
         error:
-          "Only Instagram reels work at the moment — YouTube & Facebook are temporarily paused. Try an Instagram link.",
+          "YouTube downloads are temporarily paused — try an Instagram or Facebook link.",
       });
     }
 
-    const media = await extractMedia(url, platform);
+    let media;
+    try {
+      media = await extractMedia(targetUrl, platform);
+    } catch (err) {
+      if (err && err.code) {
+        return res.status(422).json({ error: err.message, detail: err.code });
+      }
+      throw err;
+    }
     if (!media || !media.video) {
       return res.status(422).json({
         error:
           "Couldn't reach the media (it may be private, removed, or the link is wrong).",
+        detail: "UNKNOWN",
       });
     }
 
-    const sizeBytes = await headLength(media.video);
+    // Start the size HEAD concurrently while we assemble the response fields.
+    const sizePromise = headLength(media.video);
     // Build download links from the public host/protocol the request came in on
     // (so LAN and Render's HTTPS proxy produce correct URLs), unless BASE_URL is
     // set. trust proxy is not enabled, so read the forwarded scheme explicitly.
@@ -980,9 +1302,18 @@ app.post("/api/resolve", async (req, res) => {
           "&abr=192"
         : null;
     } else {
-      downloadUrl = base + "/api/download?url=" + encodeURIComponent(media.video);
+      downloadUrl =
+        base +
+        "/api/download?url=" +
+        encodeURIComponent(media.video) +
+        "&ref=" +
+        platform;
       audioDownloadUrl = media.audioUrl
-        ? base + "/api/download-audio?url=" + encodeURIComponent(media.audioUrl)
+        ? base +
+          "/api/download-audio?url=" +
+          encodeURIComponent(media.audioUrl) +
+          "&ref=" +
+          platform
         : null;
     }
     res.json({
@@ -990,12 +1321,12 @@ app.post("/api/resolve", async (req, res) => {
       title: PLATFORM_TITLES[platform] || "Media",
       mimeType: "video/mp4",
       thumbnail: media.thumb,
-      sizeBytes,
+      sizeBytes: await sizePromise,
       downloadUrl,
       audioUrl: media.audioUrl || null,
       audioDownloadUrl,
       formats: media.formats || null,
-      watch: isYt ? url : null,
+      watch: isYt ? targetUrl : null,
     });
   } catch (err) {
     if (err && err.code === "YTDLP_MISSING") {
@@ -1102,7 +1433,7 @@ app.get("/api/download", async (req, res) => {
   try {
     const headers = {
       "User-Agent": USER_AGENT,
-      Referer: "https://www.instagram.com/",
+      Referer: refererForUrl(mediaUrl, req.query.ref),
       Accept: "video/mp4,video/*,*/*;q=0.8",
     };
     if (req.headers.range) headers.Range = req.headers.range;
@@ -1140,7 +1471,7 @@ app.get("/api/thumb", async (req, res) => {
     const remote = await fetch(thumbUrl, {
       headers: {
         "User-Agent": USER_AGENT,
-        Referer: "https://www.instagram.com/",
+        Referer: refererForUrl(thumbUrl, req.query.ref),
       },
     });
     if (!remote.ok) return res.status(remote.status).end();
