@@ -204,15 +204,25 @@ input { font-family: inherit; }
 .btn-ghost { background: var(--surface); border-color: var(--line); color: var(--ink); padding: 0 18px; }
 .btn-ghost:hover { border-color: var(--accent); color: var(--accent-deep); }
 
-/* Side-by-side Video | Audio quality panels (stacked on mobile). */
-.quality-panels { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin: 16px 0 8px; }
-.quality-panels[hidden] { display: none !important; }
-.qp { border: 1px solid var(--line); background: var(--surface); padding: 12px; margin: 0; }
-.qp legend {
-  font-size: 10.5px; font-weight: 700; letter-spacing: 0.1em; text-transform: uppercase;
-  color: var(--muted); padding: 0 6px;
+/* Video | Audio tabs — only one pane is visible at a time. */
+.quality-tabs { margin: 16px 0 8px; }
+.quality-tabs[hidden] { display: none !important; }
+.qt-tabs { display: flex; gap: 6px; border-bottom: 1px solid var(--line); }
+.qt-tab {
+  font: inherit; font-weight: 600; font-size: 13.5px; color: var(--muted);
+  background: none; border: 1px solid transparent; border-bottom-color: var(--line);
+  padding: 9px 16px; cursor: pointer;
+  transition: color 0.15s, border-color 0.15s, background 0.15s;
 }
-.qp-list { display: flex; flex-direction: column; gap: 6px; margin-top: 9px; }
+.qt-tab:hover { color: var(--ink); }
+.qt-tab.is-active {
+  color: var(--ink); background: var(--surface);
+  border-color: var(--line); border-bottom-color: var(--surface);
+}
+.qt-tab:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px; }
+.qt-pane { padding: 10px 0 4px; }
+.qt-pane[hidden] { display: none; }
+.qp-list { display: flex; flex-direction: column; gap: 6px; }
 .qp-opt {
   display: flex; align-items: center; gap: 9px;
   padding: 8px 10px; border: 1px solid var(--line); background: var(--bg);
@@ -227,9 +237,6 @@ input { font-family: inherit; }
 }
 .qp-opt:has(input:checked) { border-color: var(--accent); background: var(--accent-soft); }
 .qp-opt:focus-within { box-shadow: 0 0 0 3px var(--accent-soft); }
-@media (max-width: 600px) {
-  .quality-panels { grid-template-columns: 1fr; }
-}
 
 /* ---------- Sections ---------- */
 .section { max-width: 1020px; margin: 0 auto; padding: clamp(44px, 6vw, 72px) 20px; }

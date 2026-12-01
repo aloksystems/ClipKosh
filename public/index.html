@@ -88,22 +88,17 @@
           <span class="result-filetype">MP4 · Video</span>
           <h3 class="result-title" id="result-title">Instagram media</h3>
           <div class="result-meta" id="result-meta"></div>
-          <div class="quality-panels" id="quality-selects" hidden>
-            <fieldset class="qp">
-              <legend>Video</legend>
-              <div class="qp-list" id="video-quality" role="radiogroup"></div>
-            </fieldset>
-            <fieldset class="qp">
-              <legend>Audio</legend>
-              <div class="qp-list" id="audio-quality" role="radiogroup"></div>
-            </fieldset>
+          <div class="quality-tabs" id="quality-selects" hidden>
+            <div class="qt-tabs" role="tablist" aria-label="Choose what to download">
+              <button type="button" class="qt-tab is-active" id="tab-video" role="tab" aria-selected="true">Video</button>
+              <button type="button" class="qt-tab" id="tab-audio" role="tab" aria-selected="false">Audio</button>
+            </div>
+            <div class="qt-pane" id="video-quality" role="tabpanel"></div>
+            <div class="qt-pane" id="audio-quality" role="tabpanel" hidden></div>
           </div>
           <div class="result-actions">
             <a class="btn btn-primary" id="dl-link" href="#" download>
               <span class="btn-label">Save video</span>
-            </a>
-            <a class="btn btn-ghost" id="dl-audio" href="#" hidden>
-              <span class="btn-label">Save MP3</span>
             </a>
             <button type="button" class="btn btn-ghost" id="clear-result">New search</button>
           </div>

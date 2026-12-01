@@ -12,8 +12,10 @@
   var titleEl = document.getElementById("result-title");
   var metaEl = document.getElementById("result-meta");
   var dlLink = document.getElementById("dl-link");
-  var audioLink = document.getElementById("dl-audio");
   var qualityWrap = document.getElementById("quality-selects");
+  var videoTab = document.getElementById("tab-video");
+  var audioTab = document.getElementById("tab-audio");
+  var ckTab = "video"; // which tab is active: 'video' | 'audio'
   var dlStatus = document.getElementById("dl-status");
   var dlLabel = document.getElementById("dl-status-label");
   var dlFill = document.getElementById("dl-fill");
@@ -319,13 +321,30 @@
     buildOptionList(videoQuality, videoOpts, "ck-vq");
     buildOptionList(audioQuality, audioOpts, "ck-aq");
 
-    // Panels are for YouTube (separate video/audio tracks). Show if there's a choice.
-    var showPanels = isYt && (videoOpts.length > 1 || audioOpts.length > 0);
-    qualityWrap.hidden = !showPanels;
+    // Tabs only matter for YouTube (separate video/audio tracks).
+    var showTabs = isYt && (videoOpts.length > 1 || audioOpts.length > 0);
+    qualityWrap.hidden = !showTabs;
+    if (!showTabs) return;
 
-    // One change listener per panel (reassigned each resolve → never stacks).
+    // One change listener per pane (reassigned each resolve → never stacks).
     videoQuality.onchange = applyQualitySelections;
     audioQuality.onchange = applyQualitySelections;
+    setTab(ckTab); // re-apply the active tab after rebuilding
+  }
+
+  function setTab(tab) {
+    ckTab = tab;
+    var videoOn = tab === "video";
+    if (videoTab) {
+      videoTab.classList.toggle("is-active", videoOn);
+      videoTab.setAttribute("aria-selected", videoOn ? "true" : "false");
+    }
+    if (audioTab) {
+      audioTab.classList.toggle("is-active", !videoOn);
+      audioTab.setAttribute("aria-selected", videoOn ? "false" : "true");
+    }
+    if (videoQuality) videoQuality.hidden = !videoOn;
+    if (audioQuality) audioQuality.hidden = videoOn;
     applyQualitySelections();
   }
 
@@ -344,45 +363,15 @@
   }
 
   function applyQualitySelections() {
-    var v = selectedVideo();
-    if (!v) return;
-
     var isYt = window.__ckPlatform === "youtube";
     var watch = window.__ckWatch || "";
-    var url;
+    var url, filename, label;
 
-    if (isYt) {
-      url =
-        "/api/download-yt?url=" +
-        encodeURIComponent(watch) +
-        "&fmt=" +
-        encodeURIComponent(v.id);
-      // Audio merge happens automatically in the backend when the video track
-      // has no audio — the user never has to think about it.
-      if (!v.hasAudio) {
-        var a0 = selectedAudio();
-        if (a0) url += "&aud=" + encodeURIComponent(a0.id);
-      }
-    } else {
-      url =
-        "/api/download?url=" +
-        encodeURIComponent(v.url) +
-        "&ref=" +
-        encodeURIComponent(window.__ckPlatform || "");
-      if (!v.hasAudio) {
-        var a1 = selectedAudio();
-        var aUrl = a1 ? a1.url : "";
-        if (aUrl) url += "&merge=1&audioUrl=" + encodeURIComponent(aUrl);
-      }
-    }
-    dlLink.href = url;
-    preview.src = url;
-    currentDownloadUrl = url;
-
-    // Audio panel drives the separate MP3 download (single audio file).
-    var aSel = selectedAudio();
-    if (aSel) {
-      audioLink.href = isYt
+    if (ckTab === "audio") {
+      // Audio tab → download just the selected track as an MP3.
+      var aSel = selectedAudio();
+      if (!aSel) return;
+      url = isYt
         ? "/api/download-audio-yt?url=" +
           encodeURIComponent(watch) +
           "&fmt=" +
@@ -395,11 +384,44 @@
           (aSel.abr || 192) +
           "&ref=" +
           encodeURIComponent(window.__ckPlatform || "");
-      audioLink.hidden = false;
+      filename = "clipkosh.mp3";
+      label = "Save MP3";
     } else {
-      audioLink.removeAttribute("href");
-      audioLink.hidden = true;
+      // Video tab → merged video+audio file (merge happens automatically).
+      var v = selectedVideo();
+      if (!v) return;
+      if (isYt) {
+        url =
+          "/api/download-yt?url=" +
+          encodeURIComponent(watch) +
+          "&fmt=" +
+          encodeURIComponent(v.id);
+        if (!v.hasAudio) {
+          var a0 = selectedAudio();
+          if (a0) url += "&aud=" + encodeURIComponent(a0.id);
+        }
+      } else {
+        url =
+          "/api/download?url=" +
+          encodeURIComponent(v.url) +
+          "&ref=" +
+          encodeURIComponent(window.__ckPlatform || "");
+        if (!v.hasAudio) {
+          var a1 = selectedAudio();
+          var aUrl = a1 ? a1.url : "";
+          if (aUrl) url += "&merge=1&audioUrl=" + encodeURIComponent(aUrl);
+        }
+      }
+      filename = "clipkosh.mp4";
+      label = "Save video";
+      preview.src = url; // preview only makes sense for the video
     }
+
+    dlLink.href = url;
+    var lbl = dlLink.querySelector(".btn-label");
+    if (lbl) lbl.textContent = label;
+    currentDownloadUrl = url;
+    dlLink.dataset.ck = ckTab; // used by the click handler for the filename
   }
 
   function clearResult() {
@@ -561,15 +583,18 @@
     e.preventDefault();
     var url = dlLink.href;
     if (!url || url === "#") return;
-    saveWithProgress(url, "clipkosh.mp4", "Downloading video…");
-  });
-  if (audioLink) audioLink.addEventListener("click", function (e) {
-    e.preventDefault();
-    var url = audioLink.href;
-    if (!url || url === "#") return;
-    saveWithProgress(url, "clipkosh.mp3", "Downloading MP3…");
+    var isAudio = dlLink.dataset && dlLink.dataset.ck === "audio";
+    saveWithProgress(
+      url,
+      isAudio ? "clipkosh.mp3" : "clipkosh.mp4",
+      isAudio ? "Downloading MP3…" : "Downloading video…"
+    );
   });
   if (dlCancel) dlCancel.addEventListener("click", hideDl);
+
+  // Video/Audio tabs — only one is active at a time.
+  if (videoTab) videoTab.addEventListener("click", function () { setTab("video"); });
+  if (audioTab) audioTab.addEventListener("click", function () { setTab("audio"); });
 
   sampleBtn.addEventListener("click", function () {
     input.value = SAMPLE_URL;
