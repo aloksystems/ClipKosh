@@ -22,6 +22,8 @@ const fs = require("fs");
 const fsp = fs.promises;
 const os = require("os");
 const crypto = require("crypto");
+const net = require("net");
+const dns = require("dns").promises;
 const { execFile, spawn } = require("child_process");
 
 const app = express();
@@ -176,6 +178,114 @@ function hasYtDlp() {
 app.use(express.json());
 app.disable("x-powered-by");
 app.use(express.static(publicDir));
+
+/* ---------------- security hardening ---------------- */
+
+// Basic hardening headers. We intentionally do NOT enable permissive CORS:
+// the API and frontend share an origin, so no cross-origin access is needed.
+app.use((req, res, next) => {
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  res.setHeader("Referrer-Policy", "no-referrer");
+  res.setHeader("X-Frame-Options", "DENY");
+  res.setHeader("Permissions-Policy", "camera=(), microphone=(), geolocation=()");
+  next();
+});
+
+/** Max bytes we will proxy from a remote media CDN (cap resource exhaustion). */
+const MAX_MEDIA_BYTES = Number(process.env.MEDIA_MAX_BYTES) || 1024 * 1024 * 512;
+
+/** Hosts we allow the server to fetch media from (SSRF allowlist). */
+function isAllowedFetchHost(hostname) {
+  const h = String(hostname || "").toLowerCase();
+  return (
+    h === "instagram.com" || h.endsWith(".instagram.com") ||
+    h === "instagr.am" || h.endsWith(".instagr.am") ||
+    h === "facebook.com" || h.endsWith(".facebook.com") ||
+    h === "fb.watch" || h === "m.facebook.com" ||
+    h === "fbcdn.net" || h.endsWith(".fbcdn.net") ||
+    h === "cdninstagram.com" || h.endsWith(".cdninstagram.com") ||
+    h === "youtube.com" || h.endsWith(".youtube.com") ||
+    h === "youtu.be" ||
+    h === "googlevideo.com" || h.endsWith(".googlevideo.com") ||
+    h === "ytimg.com" || h.endsWith(".ytimg.com") ||
+    h === "ggpht.com" || h.endsWith(".ggpht.com")
+  );
+}
+
+/** Is an IP a private/loopback/link-local/unspecified address? */
+function isPrivateIP(ip) {
+  if (String(ip).includes(":")) {
+    if (ip === "::1") return true; // loopback
+    if (/^f[cd]/i.test(ip)) return true; // fc00::/7
+    if (/^fe80/i.test(ip)) return true; // link-local
+    return false;
+  }
+  const p = String(ip).split(".").map(Number);
+  if (p.length !== 4) return true;
+  const [a, b] = p;
+  if (a === 10) return true;
+  if (a === 127) return true;
+  if (a === 0) return true;
+  if (a === 169 && b === 254) return true; // link-local
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+  return false;
+}
+
+// Memoized DNS host→public check (SSRF guard; avoids per-request lookups).
+const hostCheckCache = new Map();
+async function hostIsPublic(hostname) {
+  if (hostCheckCache.has(hostname)) return hostCheckCache.get(hostname);
+  let pub = false;
+  try {
+    const addrs = await dns.lookup(hostname, { all: true });
+    pub = addrs.length > 0 && addrs.every((a) => !isPrivateIP(a.address));
+  } catch (e) {
+    pub = false;
+  }
+  hostCheckCache.set(hostname, pub);
+  return pub;
+}
+
+/**
+ * Validate a media URL before the server fetches it (SSRF protection):
+ * it must be http(s), on an allowed CDN host, and resolve to public IPs.
+ * Throws with a safe message otherwise.
+ */
+async function assertSafeMediaUrl(rawUrl) {
+  let u;
+  try {
+    u = new URL(rawUrl);
+  } catch (e) {
+    throw new Error("Invalid media URL.");
+  }
+  if (!/^https?:$/.test(u.protocol)) throw new Error("Only http(s) media URLs are allowed.");
+  if (!isAllowedFetchHost(u.hostname)) throw new Error("Media host is not allowed.");
+  const pub = await hostIsPublic(u.hostname);
+  if (!pub) throw new Error("Media host resolves to a private/internal address.");
+  return u.toString();
+}
+
+/** Simple sliding-window rate limiter scoped to an IP. */
+function makeRateLimiter(limit, windowMs) {
+  const hits = new Map();
+  return function check(ip) {
+    const now = Date.now();
+    let rec = hits.get(ip);
+    if (!rec || now - rec.t > windowMs) {
+      rec = { t: now, n: 0 };
+      hits.set(ip, rec);
+    }
+    rec.n++;
+    if (hits.size > 5000) {
+      for (const [k, v] of hits) if (now - v.t > windowMs * 2) hits.delete(k);
+    }
+    return rec.n <= limit;
+  };
+}
+const resolveLimiter = makeRateLimiter(30, 60000);
+const downloadLimiter = makeRateLimiter(90, 60000);
 
 /* ---------------- media extraction ---------------- */
 
@@ -882,11 +992,18 @@ async function downloadYtFormatTry(videoUrl, fmtSpec, outPath, clientIdx) {
 
 /** Merge two direct streams (DASH video-only + audio) into one MP4. */
 async function serveMerged(req, res, vUrl, aUrl) {
+  let vs, as;
+  try {
+    vs = await assertSafeMediaUrl(vUrl);
+    as = await assertSafeMediaUrl(aUrl);
+  } catch (e) {
+    throw Object.assign(new Error("Unsafe media URL."), { code: "UNSAFE" });
+  }
   const vTmp = tmpPath("ck-v", ".mp4");
   const aTmp = tmpPath("ck-a", ".m4a");
   const oTmp = tmpPath("ck-m", ".mp4");
   try {
-    await Promise.all([fetchToTemp(vUrl, vTmp), fetchToTemp(aUrl, aTmp)]);
+    await Promise.all([fetchToTemp(vs, vTmp), fetchToTemp(as, aTmp)]);
     await new Promise((resolve, reject) => {
       const ff = spawn(FFMPEG_BIN, [
         "-y",
@@ -925,27 +1042,40 @@ async function serveMerged(req, res, vUrl, aUrl) {
 
 /** Map yt-dlp stderr hints to a friendly, specific user message. */
 function classifyYtError(stderr) {
-  const s = stderr.toLowerCase();
-  if (/sign in to confirm|confirm you'?re not a bot|captcha|bot check|automated request/i.test(s)) {
-    return { code: "BOT", message: "YouTube flagged this request as automated (bot check). Please try again in a few minutes." };
+  const s = String(stderr || "").toLowerCase();
+  if (/sign in to confirm|confirm you'?re not a bot|captcha|bot check|automated request|recaptcha/i.test(s)) {
+    return { code: "BOT", message: "The platform flagged this request as automated (bot check). Wait a few minutes and try again." };
   }
-  if (/age-restricted|age restriction|signed out.*age|18\+ video/i.test(s)) {
+  if (/age-restricted|age restriction|signed out.*age|18\+ video|age-gated/i.test(s)) {
     return { code: "AGE", message: "This video is age-restricted and needs sign-in cookies to resolve." };
   }
-  if (/not available in your country|blocked.*country|playback.*country|geo-restricted|regional restriction/i.test(s)) {
+  if (/not available in your country|blocked.*country|playback.*country|geo-restricted|regional restriction|unavailable in your region/i.test(s)) {
     return { code: "REGION", message: "This video is not available in your region." };
   }
-  if (/private video/i.test(s)) {
-    return { code: "PRIVATE", message: "This video is private and can't be downloaded without access." };
+  if (/private video|video is private|only you can see|requires a sign-in|login required|must be signed in/i.test(s)) {
+    return { code: "PRIVATE", message: "This content is private and can't be downloaded without the owner's access." };
   }
-  if (/video unavailable|unavailable|has been removed|taken down/i.test(s)) {
-    return { code: "UNAVAILABLE", message: "This video is unavailable or has been removed." };
+  if (/too many requests|rate.?limit|throttl|http error 429/i.test(s)) {
+    return { code: "RATE_LIMIT", message: "Too many requests were sent too quickly — wait a minute and retry." };
+  }
+  if (/video unavailable|unavailable|has been removed|taken down|deleted|404|not found/i.test(s)) {
+    return { code: "UNAVAILABLE", message: "This video is unavailable, has been removed, or the link is broken." };
+  }
+  if (/unsupported url|invalid url|no video id|unable to extract|unable to download/i.test(s)) {
+    return { code: "INVALID", message: "This doesn't look like a valid, supported link." };
   }
   return {
     code: "UNKNOWN",
-    message: "Couldn't extract this YouTube video (it may be private, age/region-restricted, or unavailable).",
+    message: "Couldn't extract this media. This can happen if it's private, region-locked, or unavailable.",
   };
 }
+
+/**
+ * Set by Facebook/Instagram extractors when they identify a specific reason
+ * for failure (login wall, removed, etc.), read by the resolve route so the
+ * user gets an accurate message instead of the catch-all.
+ */
+let lastResolveClass = null;
 
 /** Best-effort content length via a HEAD request. */
 async function headLength(url) {
@@ -1046,6 +1176,10 @@ async function extractFacebook(pageUrl) {
     const html = await res.text();
     // A consent/login wall won't carry playable_url — skip straight to the browser.
     if (/consent|login|sign in|checkpoint|support\.facebook\.com/i.test(html) && !/playable_url/i.test(html)) {
+      lastResolveClass = {
+        code: "AUTH",
+        message: "This content is behind a login or consent page; it may be private or restricted.",
+      };
       return null;
     }
     const v = parseFacebookVideo(html);
@@ -1084,9 +1218,43 @@ async function extractFacebook(pageUrl) {
 }
 
 /**
+ * Instagram via yt-dlp — a Chrome-independent extractor. This is what makes
+ * Instagram work identically on a bare localhost and on Render (which already
+ * ships yt-dlp for YouTube). Returns null when yt-dlp is absent or can't parse.
+ */
+async function extractInstagramYtDlp(pageUrl) {
+  if (!(await hasYtDlp())) return null;
+  try {
+    const r = await runYtDlp(["--print-json"], pageUrl, { cookies: true });
+    if (r.err || !r.stdout.trim()) {
+      const reason = classifyYtError(r.stderr);
+      if (reason.code !== "UNKNOWN") lastResolveClass = reason;
+      return null;
+    }
+    let info;
+    try {
+      info = JSON.parse(r.stdout.trim());
+    } catch (e) {
+      return null;
+    }
+    const fmts = (info && info.formats) || [];
+    let pick = null;
+    for (const f of fmts) {
+      if (f.ext === "mp4" && f.url && /^https?:/.test(f.url)) {
+        if (!pick || (f.height || 0) > (pick.height || 0)) pick = f;
+      }
+    }
+    if (!pick) return null;
+    return { video: pick.url, thumb: info.thumbnail || null, title: info.title || null };
+  } catch (e) {
+    return null;
+  }
+}
+
+/**
  * Extract an Instagram video/reel URL.
- * Chain: static page (fast, cookie-aware, retry) → headless render → external resolver.
- * Static-first avoids the slow browser launch on the common public-post path.
+ * Chain: static (fast, cookie-aware) → yt-dlp (no browser) → headless render
+ * → external resolver.
  */
 async function extractInstagram(pageUrl) {
   const cookie = IG_COOKIES_FILE ? cookieHeader(IG_COOKIES_FILE) : "";
@@ -1097,7 +1265,12 @@ async function extractInstagram(pageUrl) {
       { headers: { "User-Agent": USER_AGENT, ...(cookie ? { Cookie: cookie } : {}) } },
       { timeoutMs: 15000, attempts: 2 }
     );
-    if (!res || !res.ok) return null;
+    if (!res) return null;
+    if (!res.ok) {
+      const reason = classifySocialError("instagram", res.status, "");
+      if (reason) lastResolveClass = reason;
+      return null;
+    }
     const html = await res.text();
     const best = pickBestVideo(html);
     if (best) return { video: best, thumb: parseThumb(html) };
@@ -1109,7 +1282,13 @@ async function extractInstagram(pageUrl) {
   try {
     const r = await attemptStatic();
     if (r) return r;
-  } catch (e) { /* fall through to browser */ }
+  } catch (e) { /* fall through */ }
+
+  // yt-dlp path — no browser needed, works anywhere yt-dlp is installed.
+  try {
+    const r = await extractInstagramYtDlp(pageUrl);
+    if (r) return r;
+  } catch (e) { /* ignore */ }
 
   try {
     const r = await renderPageForMedia(pageUrl, {
@@ -1167,7 +1346,8 @@ async function extractMedia(pageUrl, platform) {
     const present = await hasYtDlp();
     if (!present) {
       const missing = new Error(
-        "YouTube requires the 'yt-dlp' tool on the server (missing during build)."
+        "YouTube (and Instagram fallback) need the 'yt-dlp' tool, which isn't installed. " +
+          "Run: python -m pip install -U yt-dlp  (or see server/.env.example / README)."
       );
       missing.code = "YTDLP_MISSING";
       throw missing;
@@ -1243,29 +1423,23 @@ app.post("/api/resolve", async (req, res) => {
       });
     }
 
-    // YouTube stays paused (anti-bot/provider issues) until its yt-dlp
-    // pipeline is re-validated. Facebook/Instagram are fully enabled.
-    if (platform === "youtube") {
-      return res.status(422).json({
-        error:
-          "YouTube downloads are temporarily paused — try an Instagram or Facebook link.",
-      });
-    }
+    lastResolveClass = null;
 
     let media;
     try {
       media = await extractMedia(targetUrl, platform);
     } catch (err) {
       if (err && err.code) {
-        return res.status(422).json({ error: err.message, detail: err.code });
+        const detail = err.code === "YT_RESOLVE_FAILED" ? (err.detail || "UNKNOWN") : err.code;
+        return res.status(422).json({ error: err.message, detail });
       }
       throw err;
     }
     if (!media || !media.video) {
+      const reason = lastResolveClass;
       return res.status(422).json({
-        error:
-          "Couldn't reach the media (it may be private, removed, or the link is wrong).",
-        detail: "UNKNOWN",
+        error: reason ? reason.message : "Couldn't reach the media. It may be private, removed, region-locked, or the link is wrong.",
+        detail: reason ? reason.code : "UNKNOWN",
       });
     }
 
@@ -1335,7 +1509,8 @@ app.post("/api/resolve", async (req, res) => {
     if (err && err.code === "YT_RESOLVE_FAILED") {
       return res.status(422).json({ error: err.message, detail: err.detail || null });
     }
-    res.status(500).json({ error: err.message || "Server error." });
+    console.error("[clipkosh] resolve error:", err && err.message);
+    res.status(500).json({ error: "Server error while processing that link." });
   }
 });
 
@@ -1351,14 +1526,23 @@ app.get("/api/download-yt", async (req, res) => {
   const fmt = req.query.fmt;
   const aud = req.query.aud;
   if (!watch || !fmt) return res.status(400).send("Missing url/fmt.");
+  if (!downloadLimiter(req.ip)) return res.status(429).send("Too many requests — slow down.");
+  // Only allow YouTube URLs here (defense-in-depth; the watch URL is passed to
+  // yt-dlp as a single argument, never through a shell).
+  let wt;
+  try {
+    wt = new URL(watch);
+  } catch (e) {
+    return res.status(400).send("Invalid URL.");
+  }
+  if (!isAllowedFetchHost(wt.hostname)) return res.status(400).send("URL host not allowed.");
   const spec = aud && aud !== fmt ? fmt + "+" + aud : fmt;
   const oTmp = tmpPath("ck-yt", ".mp4");
   try {
-    const r = await downloadYtFormat(watch, spec, oTmp);
+    const r = await downloadYtFormat(wt.toString(), spec, oTmp);
     if (r.err || !fs.existsSync(oTmp)) {
-      return res
-        .status(502)
-        .send("Download failed: " + ((r.err && r.err.message) || "") + " " + r.stderr.slice(-400));
+      const reason = classifyYtError(r.stderr);
+      return res.status(502).send(reason.message);
     }
     const st = await fsp.stat(oTmp);
     res.setHeader("Content-Type", "video/mp4");
@@ -1376,14 +1560,20 @@ app.get("/api/download-audio-yt", async (req, res) => {
   const fmt = req.query.fmt;
   const abr = Math.min(320, Math.max(32, parseInt(req.query.abr, 10) || 192));
   if (!watch || !fmt) return res.status(400).send("Missing url/fmt.");
+  if (!downloadLimiter(req.ip)) return res.status(429).send("Too many requests — slow down.");
+  let wt;
+  try {
+    wt = new URL(watch);
+  } catch (e) {
+    return res.status(400).send("Invalid URL.");
+  }
+  if (!isAllowedFetchHost(wt.hostname)) return res.status(400).send("URL host not allowed.");
   const aTmp = tmpPath("ck-ya", ".m4a");
   const oTmp = tmpPath("ck-ymp3", ".mp3");
   try {
-    const r = await downloadYtFormat(watch, fmt, aTmp);
+    const r = await downloadYtFormat(wt.toString(), fmt, aTmp);
     if (r.err || !fs.existsSync(aTmp)) {
-      return res
-        .status(502)
-        .send("Audio extract failed: " + ((r.err && r.err.message) || "") + " " + r.stderr.slice(-400));
+      return res.status(502).send(classifyYtError(r.stderr).message);
     }
     await new Promise((resolve, reject) => {
       const ff = spawn(FFMPEG_BIN, [
@@ -1420,44 +1610,64 @@ app.get("/api/download-audio-yt", async (req, res) => {
 app.get("/api/download", async (req, res) => {
   const mediaUrl = req.query.url;
   if (!mediaUrl) return res.status(400).send("Missing url parameter.");
+  if (!downloadLimiter(req.ip)) return res.status(429).send("Too many requests — slow down.");
+
+  // SSRF guard BEFORE doing anything with the URL.
+  let safe;
+  try {
+    safe = await assertSafeMediaUrl(mediaUrl);
+  } catch (e) {
+    return res.status(400).send(e.message);
+  }
 
   // DASH video-only → merge with the chosen audio stream via ffmpeg.
   if (req.query.merge === "1" && req.query.audioUrl) {
     try {
-      return await serveMerged(req, res, mediaUrl, req.query.audioUrl);
+      return await serveMerged(req, res, safe, req.query.audioUrl);
     } catch (err) {
-      return res.status(502).send("Merge failed: " + (err.message || ""));
+      return res.status(502).send(err && err.code ? err.message : "Merge failed.");
     }
   }
 
   try {
     const headers = {
       "User-Agent": USER_AGENT,
-      Referer: refererForUrl(mediaUrl, req.query.ref),
+      Referer: refererForUrl(safe, req.query.ref),
       Accept: "video/mp4,video/*,*/*;q=0.8",
     };
     if (req.headers.range) headers.Range = req.headers.range;
 
-    const remote = await fetch(mediaUrl, { headers });
+    const remote = await fetch(safe, { headers });
 
     if (!remote.ok) {
       return res.status(remote.status).send("Could not fetch media.");
     }
 
+    const declared = parseInt(remote.headers.get("content-length") || "0", 10);
+    if (Number.isFinite(declared) && declared > MAX_MEDIA_BYTES) {
+      return res.status(413).send("File exceeds the maximum allowed size.");
+    }
+
     res.status(remote.status);
     res.setHeader("Content-Type", remote.headers.get("content-type") || "video/mp4");
-    res.setHeader("Content-Disposition", 'attachment; filename="reel.mp4"');
+    res.setHeader("Content-Disposition", 'attachment; filename="clipkosh.mp4"');
     const cr = remote.headers.get("content-range");
     if (cr) res.setHeader("Content-Range", cr);
     const len = remote.headers.get("content-length");
     if (len) res.setHeader("Content-Length", len);
 
+    let total = 0;
     for await (const chunk of remote.body) {
+      total += chunk.length;
+      if (total > MAX_MEDIA_BYTES) {
+        res.destroy();
+        return;
+      }
       res.write(chunk);
     }
     res.end();
   } catch (err) {
-    res.status(500).send("Download failed: " + (err.message || ""));
+    if (!res.headersSent) res.status(500).send("Download failed.");
   }
 });
 
@@ -1467,17 +1677,30 @@ app.get("/api/thumb", async (req, res) => {
   if (!thumbUrl || !/^https?:\/\//.test(thumbUrl)) {
     return res.status(400).end();
   }
+  if (!downloadLimiter(req.ip)) return res.status(429).end();
+  let safe;
   try {
-    const remote = await fetch(thumbUrl, {
+    safe = await assertSafeMediaUrl(thumbUrl);
+  } catch (e) {
+    return res.status(400).end();
+  }
+  try {
+    const remote = await fetch(safe, {
       headers: {
         "User-Agent": USER_AGENT,
-        Referer: refererForUrl(thumbUrl, req.query.ref),
+        Referer: refererForUrl(safe, req.query.ref),
       },
     });
     if (!remote.ok) return res.status(remote.status).end();
     const ct = remote.headers.get("content-type");
     if (ct) res.setHeader("Content-Type", ct);
+    let total = 0;
     for await (const chunk of remote.body) {
+      total += chunk.length;
+      if (total > MAX_MEDIA_BYTES) {
+        res.destroy();
+        return;
+      }
       res.write(chunk);
     }
     res.end();
@@ -1493,6 +1716,13 @@ app.get("/api/thumb", async (req, res) => {
 app.get("/api/download-audio", async (req, res) => {
   const mediaUrl = req.query.url;
   if (!mediaUrl) return res.status(400).send("Missing url parameter.");
+  if (!downloadLimiter(req.ip)) return res.status(429).send("Too many requests — slow down.");
+  let safe;
+  try {
+    safe = await assertSafeMediaUrl(mediaUrl);
+  } catch (e) {
+    return res.status(400).send(e.message);
+  }
 
   const abr = parseInt(req.query.abr, 10);
   const kbps =
@@ -1501,7 +1731,7 @@ app.get("/api/download-audio", async (req, res) => {
   const srcTmp = tmpPath("ck-a-src", ".m4a");
   const outTmp = tmpPath("ck-a-out", ".mp3");
   try {
-    await fetchToTemp(mediaUrl, srcTmp);
+    await fetchToTemp(safe, srcTmp);
     await new Promise((resolve, reject) => {
       const ff = spawn(FFMPEG_BIN, [
         "-y",

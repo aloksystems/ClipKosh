@@ -29,6 +29,15 @@
   var proc = document.getElementById("processing");
   var procFill = document.getElementById("procFill");
   var procSteps = Array.prototype.slice.call(document.querySelectorAll("#processing .ps"));
+  var procStatus = document.getElementById("procStatus");
+  var previewFallback = document.getElementById("preview-fallback");
+
+  var PROC_STATUSES = [
+    "Checking the link…",
+    "Fetching media…",
+    "Resolving source…",
+    "Preparing download…",
+  ];
 
   /**
    * Lightweight step-by-step progress indicator. The server resolves in a
@@ -42,6 +51,7 @@
       if (!proc) return;
       proc.hidden = false;
       procFill.style.width = "0%";
+      if (procStatus) procStatus.textContent = PROC_STATUSES[0];
       procSteps.forEach(function (el, i) {
         el.classList.remove("active", "done");
         if (i === 0) el.classList.add("active");
@@ -53,6 +63,7 @@
         var pct = Math.min(92, 100 * (elapsed / (stepDur * 4)));
         procFill.style.width = pct + "%";
         var step = Math.min(3, Math.floor(elapsed / stepDur));
+        if (procStatus) procStatus.textContent = PROC_STATUSES[step];
         procSteps.forEach(function (el, i) {
           if (i < step) el.classList.add("done");
           else el.classList.remove("done");
@@ -65,11 +76,12 @@
       clearInterval(this.timer);
       this.timer = null;
       procFill.style.width = "100%";
+      if (procStatus) procStatus.textContent = "Ready";
       procSteps.forEach(function (el) {
         el.classList.add("done");
         el.classList.remove("active");
       });
-      setTimeout(function () { proc.hidden = true; }, 500);
+      setTimeout(function () { proc.hidden = true; }, 600);
     },
     stop: function () {
       if (!proc) return;
@@ -77,6 +89,7 @@
       this.timer = null;
       proc.hidden = true;
       procFill.style.width = "0%";
+      if (procStatus) procStatus.textContent = PROC_STATUSES[0];
       procSteps.forEach(function (el) { el.classList.remove("active", "done"); });
     },
   };
@@ -132,7 +145,12 @@
       case "RATE_LIMIT":
         return "Too many requests were sent too quickly — wait a minute and retry.";
       case "AUTH":
+      case "LOGIN_REQUIRED":
         return "This content is behind a login, or a temporary rate limit is in place — try again shortly.";
+      case "BLOCKED":
+        return "The hosting site blocked our request. This is usually temporary (rate limit or shared-server IP).";
+      case "NETWORK":
+        return "We couldn't reach the hosting site (network/timeout). Please try again.";
       case "INVALID":
         return "That doesn't look like a valid link.";
       default:
@@ -178,16 +196,36 @@
     return n.toFixed(i === 0 ? 0 : 1) + " " + units[i];
   }
 
+  function showPreviewFallback() {
+    if (previewFallback) previewFallback.hidden = false;
+    if (preview) preview.hidden = true;
+  }
+
+  function resetPreview() {
+    if (previewFallback) previewFallback.hidden = true;
+    if (preview) {
+      preview.hidden = false;
+      preview.onerror = showPreviewFallback;
+      preview.removeAttribute("src");
+      preview.load();
+    }
+  }
+
   function setResult(data) {
     currentDownloadUrl = data.downloadUrl || "";
-    titleEl.textContent = data.title || "Instagram media";
-    metaEl.textContent = [
-      data.mimeType || "MP4",
-      fmtSize(data.sizeBytes),
-      "Live preview",
-    ].filter(Boolean).join(" · ");
+    var platform = (data.platform || "").toLowerCase();
+    var typeLabel = platform === "youtube" ? "YouTube" : platform === "facebook" ? "Facebook" : "Instagram";
+
+    titleEl.textContent = data.title || typeLabel + " media";
+
+    var ftEl = document.querySelector(".result-filetype");
+    if (ftEl) ftEl.textContent = typeLabel + " · Video";
+
+    var size = fmtSize(data.sizeBytes);
+    metaEl.textContent = ["MP4", size, "Inline preview"].filter(Boolean).join(" · ");
 
     dlLink.href = currentDownloadUrl;
+    resetPreview();
     preview.src = currentDownloadUrl;
 
     if (data.audioDownloadUrl) {
@@ -337,9 +375,7 @@
     audioQuality.innerHTML = "";
     window.__ckVideos = null;
     window.__ckAudios = null;
-    preview.pause();
-    preview.removeAttribute("src");
-    preview.load();
+    resetPreview();
   }
 
   function resolveReel(url) {
@@ -437,6 +473,7 @@
   clearBtn.addEventListener("click", function () {
     clearResult();
     clearError();
+    input.value = ""; // "New Search" must clear the box for a fresh URL
     input.focus();
   });
 

@@ -1,6 +1,6 @@
 # ClipKosh 📸
 
-A minimal, premium-looking downloader for **Instagram**, **Facebook** and **YouTube** videos. Dark aurora theme, glassmorphism UI, and a lightweight Node/Express backend proxy. Paste a share link, get a clean HD copy.
+A downloader for **Facebook** videos, **Instagram** reels, and **YouTube** videos & Shorts. It's a lightweight Node/Express backend proxy with an editorial, human-crafted UI. Paste a share link, get a clean copy.
 
 ## Structure
 
@@ -26,7 +26,7 @@ Browsers cannot fetch these media files directly (CORS + platform protections), 
 5. **`GET /api/download-audio-yt?url=…&fmt=…&abr=…`** — YouTube audio → MP3 via `yt-dlp` + ffmpeg transcode (abr 32–320).
 
 Media extraction per platform:
-- **Instagram** — static scrape first (fast; strict `video_versions` / `og:video` only) → headless Chromium render → optional external resolver (`RESOLVER_URL`). Results are cached per reel.
+- **Instagram** — static scrape first (fast; strict `video_versions` / `og:video` only) → `yt-dlp` (no browser needed) → headless Chromium render → optional external resolver (`RESOLVER_URL`). Results are cached per reel.
 - **Facebook** — static scrape (with optional cookies) → lighter mobile page (`m.facebook.com`) → headless Chromium render. Consent/login walls are detected and skipped automatically. Results are cached per post.
 - **YouTube** — the [yt-dlp](https://github.com/yt-dlp/yt-dlp) tool fetches the best mp4 stream (≤1080p). The server must have `yt-dlp` installed (see below). YouTube results also include an **MP3 audio** download (transcoded on the fly with ffmpeg).
 
@@ -34,19 +34,24 @@ All extractions go through a hardened pipeline: URL normalization (folds `m.`/sh
 
 Optional platform cookies (Netscape format, same encoding rules as `YOUTUBE_COOKIES[_B64]`): `FACEBOOK_COOKIES` / `FACEBOOK_COOKIES_B64` and `INSTAGRAM_COOKIES` / `INSTAGRAM_COOKIES_B64`. These help when the hosting site shows a login/consent wall or rate-limits datacenter IPs.
 
-## Run
+## Run (local)
+
+Render's build (`render-build.sh`) installs `yt-dlp`, `ffmpeg`, and Puppeteer Chrome automatically. To make a bare localhost match production, run the bundled setup:
 
 ```bash
 cd server
 npm install
+npm run setup-local    # installs yt-dlp + ffmpeg (pip) and Chrome (optional)
+cp .env.example .env   # optional; adjust values if needed
 npm start
 ```
 
 Then open **http://localhost:3000**.
 
-> **For YouTube support**, also install `yt-dlp` and make sure it's on the PATH:
-> `pip install yt-dlp` (or drop `yt-dlp.exe` somewhere on PATH on Windows).
-> Instagram and Facebook work without it.
+> `setup-local.js` installs `yt-dlp` and `imageio-ffmpeg` (provides an ffmpeg
+> binary) via pip, then optionally installs Puppeteer Chrome for the Facebook
+> browser fallback. YouTube and the Instagram `yt-dlp` fallback require
+> `yt-dlp`; the server reports a clear, actionable message if it's missing.
 >
 > **Age-restricted / private YouTube videos:** set the `YOUTUBE_COOKIES` env
 > variable to a cookies file path (e.g. exported via the "Get cookies.txt
@@ -76,6 +81,22 @@ There is also a tiny **`GET /api/health`** endpoint (returns `{"ok":true}`). The
 Download links are generated automatically from the host the request arrives on (so LAN and deployed URLs work without config). If you need to override the base, set **`BASE_URL`** (e.g. `set BASE_URL=https://your-domain.com`).
 
 To plug in an external resolver API: `set RESOLVER_URL=https://your-resolver.example/api`.
+
+### Security
+
+- **SSRF guard** — the proxy only fetches from an allowlist of media CDN hosts
+  (Instagram/Facebook/YouTube + their CDNs) and rejects URLs that resolve to
+  private/loopback/link-local IPs. Metadata endpoints (`169.254.169.254`, etc.)
+  and `file://` are blocked.
+- **Rate limiting** — sliding-window per-IP limits on `/api/resolve` and the
+  download endpoints (30/min resolve, 90/min download) return `429`.
+- **Resource caps** — proxied downloads are capped by `MEDIA_MAX_BYTES`
+  (default 512 MB) and stream with a hard byte count.
+- **Command safety** — `yt-dlp`/`ffmpeg` are invoked via `execFile`/`spawn`
+  with argument arrays (never a shell); user URLs are validated and passed as a
+  single argument.
+- **Secrets / logs** — cookie contents are never logged or returned to clients;
+  error responses are sanitized (no stacks/internal paths).
 
 ### Performance / load tunables (all optional)
 

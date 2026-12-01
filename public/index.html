@@ -33,9 +33,9 @@
   <main>
     <!-- Hero -->
     <section class="hero">
-      <div class="eyebrow">Facebook videos &amp; Instagram reels</div>
+      <div class="eyebrow">Facebook · Instagram · YouTube</div>
       <h1 class="title">Keep the videos you like, <span class="serif">clean</span> and <span class="serif">private</span>.</h1>
-      <p class="subtitle">Paste a public Facebook video or Instagram reel link. We find the original file and hand you a download — no watermark, no sign-in, and we never store your media.</p>
+      <p class="subtitle">Paste a public Facebook video, Instagram reel, or YouTube video/Shorts link. We find the original file and hand you a download — no watermark, no sign-in, and we never store your media.</p>
 
       <!-- Paste link flow -->
       <div class="card holder">
@@ -65,7 +65,7 @@
             <span class="ps" data-step="2"><i aria-hidden="true"></i>Resolving source</span>
             <span class="ps" data-step="3"><i aria-hidden="true"></i>Preparing download</span>
           </div>
-          <p class="processing-note">Usually just a few seconds.</p>
+          <p class="processing-note"><span id="procStatus">Checking the link…</span></p>
         </div>
 
         <div class="paste-error" id="paste-error" role="alert" hidden></div>
@@ -84,6 +84,7 @@
       <div class="card result">
         <div class="result-media">
           <video id="preview" class="preview" controls muted playsinline preload="metadata"></video>
+          <div class="preview-fallback" id="preview-fallback" hidden>Preview unavailable for this format.</div>
         </div>
         <div class="result-info">
           <span class="result-filetype">MP4 · Video</span>
@@ -153,7 +154,7 @@
       <div class="faq">
         <details class="faq-item"><summary>Is this free?<span class="chev" aria-hidden="true">+</span></summary><p>Yes — free, with no limits. We don't watermark anything and there's no sign-up.</p></details>
         <details class="faq-item"><summary>Does it work for private accounts?<span class="chev" aria-hidden="true">+</span></summary><p>No. We can only fetch public videos and reels. Private posts aren't reachable, and we won't try to get around that.</p></details>
-        <details class="faq-item"><summary>Which sites are supported?<span class="chev" aria-hidden="true">+</span></summary><p>Public Facebook videos (including Reels) and public Instagram reels &amp; videos. YouTube is currently paused.</p></details>
+        <details class="faq-item"><summary>Which sites are supported?<span class="chev" aria-hidden="true">+</span></summary><p>Public Facebook videos (including Reels), public Instagram reels &amp; videos, and YouTube videos &amp; Shorts.</p></details>
         <details class="faq-item"><summary>Is it safe to use?<span class="chev" aria-hidden="true">+</span></summary><p>Your link is processed on the fly and never stored. We fetch the original file fresh each time and hand it to you directly.</p></details>
         <details class="faq-item"><summary>Why does it sometimes say "couldn't reach the media"?<span class="chev" aria-hidden="true">+</span></summary><p>That usually means the post was removed, is region-locked, or the platform is rate-limiting our servers. Wait a minute and try again — and double-check the link is public.</p></details>
       </div>
