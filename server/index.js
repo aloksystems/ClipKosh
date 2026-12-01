@@ -143,8 +143,8 @@ function ytAttemptArgs(clientIdx) {
     return ["--extractor-args", "youtube:po_token=" + YT_PO_TOKEN];
   }
   const args = [];
-  if (YT_IMPERSONATE) {
-    args.push("--impersonate", YT_IMPERSONATE);
+  if (YT_IMPERSONATE_ACTIVE) {
+    args.push("--impersonate", YT_IMPERSONATE_ACTIVE);
   }
   const client = YT_CLIENTS[clientIdx] || "";
   if (client) args.push("--extractor-args", "youtube:player_client=" + client);
@@ -730,6 +730,27 @@ function runYtDlp(extraArgs, videoUrl, opts) {
         );
       })
   );
+}
+
+/**
+ * Impersonation via curl_cffi makes our yt-dlp requests look like a real
+ * browser, which strongly reduces YouTube bot-checks. Auto-enabled when the
+ * package is installed (render-build.sh installs it); override with
+ * YT_IMPERSONATE (e.g. "chrome").
+ */
+let YT_IMPERSONATE_ACTIVE = process.env.YT_IMPERSONATE || "";
+function initImpersonate() {
+  return new Promise((resolve) => {
+    if (process.env.YT_IMPERSONATE) {
+      YT_IMPERSONATE_ACTIVE = process.env.YT_IMPERSONATE;
+      return resolve();
+    }
+    const py = process.platform === "win32" ? "python" : "python3";
+    execFile(py, ["-c", "import curl_cffi"], { timeout: 8000 }, (err) => {
+      YT_IMPERSONATE_ACTIVE = err ? "" : "chrome";
+      resolve();
+    });
+  });
 }
 
 /**
@@ -1800,9 +1821,13 @@ app.use((err, req, res, next) => {
   res.status(500).json({ error: "Server error." });
 });
 
-resolveFfmpeg().then(() => {
+Promise.all([resolveFfmpeg(), initImpersonate()]).then(() => {
   const server = app.listen(PORT, () => {
-    console.log("ClipKosh running → http://localhost:" + PORT + " (ffmpeg: " + FFMPEG_BIN + ")");
+    console.log(
+      "ClipKosh running → http://localhost:" + PORT +
+      " (ffmpeg: " + FFMPEG_BIN +
+      ", impersonate: " + (YT_IMPERSONATE_ACTIVE || "off") + ")"
+    );
   });
 });
 

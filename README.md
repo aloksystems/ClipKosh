@@ -102,7 +102,7 @@ To plug in an external resolver API: `set RESOLVER_URL=https://your-resolver.exa
 
 | Env var | Default | Effect |
 | --- | --- | --- |
-| `YT_IMPERSONATE` | *(off)* | e.g. `chrome` → passes `--impersonate chrome` to `yt-dlp` (strongly reduces YouTube bot-checks; needs the `curl_cffi` package installed). |
+| `YT_IMPERSONATE` | auto | `--impersonate chrome` (browser impersonation via `curl_cffi`) — auto-enabled when the package is installed; strongly reduces YouTube bot-checks. Override e.g. `YT_IMPERSONATE=chrome` or unset to disable. |
 | `YT_RETRY_DELAY_MS` | `1000` | Pause between `yt-dlp` player-client fallback attempts. |
 | `RESOLVE_CACHE_TTL_MS` | `300000` | How long a resolved YouTube result (formats/URLs) is reused so repeat lookups skip the slow `yt-dlp` walk. |
 | `YT_MAX_CONCURRENCY` | `2` | Max simultaneous `yt-dlp`/`ffmpeg` child processes — keeps the server stable under bursts. |

@@ -28,6 +28,9 @@ echo "==> yt-dlp (YouTube) — force latest (YouTube changes often)"
 pip3 install -q -U yt-dlp
 yt-dlp --version
 
+echo "==> curl_cffi (browser impersonation — reduces YouTube bot-checks)"
+pip3 install -q -U curl_cffi
+
 echo "==> yt-dlp EJS challenge solver (SABR / signature solving)"
 pip3 install -q yt-dlp-ejs
 
