@@ -56,6 +56,12 @@
         el.classList.remove("active", "done");
         if (i === 0) el.classList.add("active");
       });
+      // Scroll to the processing section the instant processing begins, so the
+      // user sees it. Respect prefers-reduced-motion (jump vs smooth).
+      var reduceMotion = window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+      requestAnimationFrame(function () {
+        proc.scrollIntoView({ behavior: reduceMotion ? "auto" : "smooth", block: "center" });
+      });
       var t0 = Date.now();
       var stepDur = 2400; // ms per step toward completion
       this.timer = setInterval(function () {
