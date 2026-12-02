@@ -531,20 +531,43 @@
   // the selected audio. Both show a fixed-bottom progress bar with a real
   // percentage when the server reports a content-length, or an indeterminate
   // animated bar otherwise.
-  function showDl(label) {
+  function setDlMode(mode) {
+    // mode: "prep" (indeterminate animation) | "progress" (determinate %)
+    if (!dlFill) return;
+    if (mode === "prep") {
+      dlFill.classList.add("indet");
+      dlFill.style.width = "";
+      if (dlPct) dlPct.textContent = "";
+    } else {
+      dlFill.classList.remove("indet");
+      dlFill.style.width = "0%";
+      if (dlPct) dlPct.textContent = "0%";
+    }
+  }
+
+  function showDl(label, prep) {
     if (dlLabel) dlLabel.textContent = label || "Downloading…";
     if (dlStatus) dlStatus.hidden = false;
-    if (dlPct) dlPct.textContent = "";
-    if (dlFill) { dlFill.style.width = "0%"; dlFill.classList.remove("indet"); }
+    setDlMode(prep ? "prep" : "progress");
   }
   function hideDl() {
     if (dlStatus) dlStatus.hidden = true;
     if (dlAbort) { dlAbort.abort(); dlAbort = null; }
   }
 
+  /**
+   * Downloads a file and shows progress.
+   *
+   * Important: the YouTube endpoints (/api/download-yt, /api/download-audio-yt)
+   * prepare the whole file server-side (yt-dlp download + ffmpeg merge/transcode)
+   * before responding. During that prep the fetch is still pending, so we show
+   * an indeterminate animated bar ("Preparing…"). Once the server starts
+   * streaming (fetch resolves) and reports a Content-Length, we switch to a
+   * real 1–100% determinate bar.
+   */
   async function saveWithProgress(url, filename, label) {
     dlAbort = new AbortController();
-    showDl(label);
+    showDl(label, true); // start in indeterminate "preparing" phase
     try {
       var res = await fetch(url, { signal: dlAbort.signal });
       if (!res.ok) throw new Error("HTTP " + res.status);
@@ -552,16 +575,18 @@
       var reader = res.body.getReader();
       var chunks = [];
       var received = 0;
-      if (!total && dlFill) dlFill.classList.add("indet"); // unknown size
+      if (total) {
+        setDlMode("progress"); // we know the size → show real %
+      }
       for (;;) {
         var step = await reader.read();
         if (step.done) break;
         chunks.push(step.value);
         received += step.value.length;
-        if (total && dlFill && dlPct) {
+        if (total) {
           var pct = Math.min(100, Math.round((received / total) * 100));
-          dlFill.style.width = pct + "%";
-          dlPct.textContent = pct + "%";
+          if (dlFill) dlFill.style.width = pct + "%";
+          if (dlPct) dlPct.textContent = pct + "%";
         }
       }
       var blob = new Blob(chunks, { type: res.headers.get("content-type") || "video/mp4" });
