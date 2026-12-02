@@ -139,32 +139,33 @@
     if (on) progress.start();
   }
 
-  // Human-readable hint for the server's error detail codes (Facebook/Instagram
-  // social errors + the legacy YouTube yt-dlp codes).
+  // Additive, actionable hint shown UNDER the server's main error message. It
+  // deliberately complements (never repeats) the message, so users don't see
+  // the same sentence twice.
   function detailHint(detail) {
     switch (detail) {
       case "BOT":
-        return "The platform flagged this request as automated. Wait a few minutes and try again.";
+        return "Tip: this is triggered by the network IP, not your link. Waiting a few minutes often clears it; for a durable fix set YouTube cookies or a PO token on the server (server/.env.example).";
       case "AGE":
-        return "This video is age-restricted and needs sign-in cookies configured on the server.";
+        return "Tip: configure sign-in cookies on the server (YOUTUBE_COOKIES) to access age-restricted videos.";
       case "REGION":
-        return "This video isn't available in your region.";
+        return "Tip: use a network/VPN located where the video is available.";
       case "PRIVATE":
-        return "This content is private, so it can't be downloaded without the owner's access.";
+        return "Tip: private posts can't be downloaded; ask the owner to share it publicly.";
       case "UNAVAILABLE":
       case "REMOVED":
-        return "This content has been removed, or the link is broken.";
+        return "Tip: double-check the link and that the page is still up.";
       case "RATE_LIMIT":
-        return "Too many requests were sent too quickly — wait a minute and retry.";
+        return "Tip: the platform rate-limited us; wait ~1 minute before retrying.";
       case "AUTH":
       case "LOGIN_REQUIRED":
-        return "This content is behind a login, or a temporary rate limit is in place — try again shortly.";
+        return "Tip: this needs a public link, or the platform is rate-limiting shared IPs.";
       case "BLOCKED":
-        return "The hosting site blocked our request. This is usually temporary (rate limit or shared-server IP).";
+        return "Tip: the site blocked the request — usually temporary; retry in a bit.";
       case "NETWORK":
-        return "We couldn't reach the hosting site (network/timeout). Please try again.";
+        return "Tip: a network/timeout occurred; retry, or check the server's connectivity.";
       case "INVALID":
-        return "That doesn't look like a valid link.";
+        return "Tip: paste the full share link (starts with http).";
       default:
         return "";
     }
